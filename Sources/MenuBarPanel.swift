@@ -159,7 +159,7 @@ struct MenuBarView: View {
             if Feature.quick.isOn, Equalizer.available { eqSection }
             quickGrid
             if KeepAwakeSettings.enabled { awakeSection }
-            if MonitorSettings.showInMenu, !monitors.displays.isEmpty { monitorSection }
+            if MonitorSettings.showInMenu, !monitors.displays.isEmpty { PanelMonitorSection(monitors: monitors) }
             footer
         }
         .padding(14)
@@ -534,33 +534,6 @@ struct MenuBarView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(MenuRowStyle(radius: 9))
-    }
-
-    // MARK: Monitörler
-
-    private var monitorSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            sectionTitle(L("Harici monitörler"))
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(monitors.displays) { d in monitorRow(d) }
-            }
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
-        }
-    }
-
-    private func monitorRow(_ d: Monitors.Display) -> some View {
-        let id = d.id
-        let bright = Binding<Double>(get: { monitors.displays.first { $0.id == id }?.brightness ?? 0 },
-                                     set: { monitors.setBrightness($0, for: id) })
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(d.ddc ? d.name : L("%@ · desteklemiyor", d.name)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
-            HStack(spacing: 8) {
-                Image(systemName: "sun.max.fill").font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
-                Slider(value: bright, in: 0...100).tint(Brand.red)
-            }
-            .disabled(!d.ddc)
-        }
     }
 
     // MARK: Alt

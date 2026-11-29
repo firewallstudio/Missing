@@ -920,54 +920,10 @@ struct SettingsView: View {
         Card(title: L("Harici monitörler"), icon: "display.2",
              isOn: model.bind({ MonitorSettings.showInMenu }, { MonitorSettings.showInMenu = $0 }),
              subtitle: L("Menü çubuğunda parlaklık ve ses kaydırıcıları")) {
-            if !monitors.ddcAvailable {
-                Text(L("Bu Mac'te monitör kontrolü desteklenmiyor (Apple Silicon gerekir)."))
-                    .font(.system(size: 11.5)).foregroundStyle(.orange)
-            } else if monitors.displays.isEmpty {
-                Text(L("Bağlı harici monitör yok"))
-                    .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.6))
-            } else {
-                ForEach(monitors.displays) { d in monitorRow(d) }
-            }
-            HStack {
-                Spacer()
-                Button { monitors.refresh(rescan: true) } label: { Label(L("Yenile"), systemImage: "arrow.clockwise") }
-            }
+            // İçi (parlaklık, ses, girişler) MonitorInputsViews.swift'te
+            MonitorsCardContent(monitors: monitors)
         }
         .onAppear { monitors.refresh() }
-    }
-
-    private func monitorRow(_ d: Monitors.Display) -> some View {
-        let id = d.id
-        let bright = Binding<Double>(get: { monitors.displays.first { $0.id == id }?.brightness ?? 0 },
-                                     set: { monitors.setBrightness($0, for: id) })
-        let vol = Binding<Double>(get: { monitors.displays.first { $0.id == id }?.volume ?? 0 },
-                                  set: { monitors.setVolume($0, for: id) })
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "display")
-                Text(d.name).font(.system(size: 13, weight: .semibold))
-                if !d.ddc {
-                    Text(L("desteklemiyor")).font(.system(size: 10.5)).foregroundStyle(.orange)
-                }
-            }
-            HStack(spacing: 10) {
-                Image(systemName: "sun.max.fill").frame(width: 18).foregroundStyle(.white.opacity(0.7))
-                Slider(value: bright, in: 0...100)
-                Text("\(Int(bright.wrappedValue))").font(.system(size: 11, design: .monospaced)).frame(width: 30, alignment: .trailing)
-            }
-            .disabled(!d.ddc)
-            if d.volumeSupported {
-                HStack(spacing: 10) {
-                    Image(systemName: "speaker.wave.2.fill").frame(width: 18).foregroundStyle(.white.opacity(0.7))
-                    Slider(value: vol, in: 0...100)
-                    Text("\(Int(vol.wrappedValue))").font(.system(size: 11, design: .monospaced)).frame(width: 30, alignment: .trailing)
-                }
-                .disabled(!d.ddc)
-            }
-        }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.white.opacity(0.05)))
     }
 
     // MARK: Pil / şarj profilleri (sadece MacBook Pro 14" M4 Pro)

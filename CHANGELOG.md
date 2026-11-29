@@ -2,6 +2,14 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.5.0
+
+- New: switch an external display's input from the menu bar. In Settings › Screen › External displays, press Identify inputs once: the Mac finds out by itself which inputs the display has (DisplayPort, HDMI, USB-C…) and which one it's on; you don't type anything
+- Each display is remembered by its model and serial number: unplug it and plug it back in, and its inputs are still there, no need to identify it again
+- Name an input (e.g. "PS5") and hide the ones you don't use; press Try to test one, and after the switch Missing asks whether it worked. Inputs you haven't tried can be used too
+- Some LG and Samsung displays need a different command; if an input doesn't work, Try another way uses it
+- It depends on the display: once it switches away, the Mac can no longer talk to it, so switch back with the display's own button or from the other device. Apple silicon only; doesn't work through DisplayLink docks
+
 ## 4.4.0
 
 - New: Cleanup in Settings, a Mac cleaner with six sections: System status, Clean, Uninstall apps, Disk analysis, Project artifacts and Optimize

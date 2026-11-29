@@ -241,6 +241,7 @@ Cleanup runs the open-source Mole as a separate program; see [Third-party softwa
 Click the leaf in the menu bar for a glass panel: sound output at the top, then quick actions (split screen, screenshot, record, scrolling capture) and brightness sliders for external displays.
 
 - **Screenshots and recording:** ⌘⇧3 captures the display you're on, ⌘⇧4 an area, ⌘⇧6 a whole scrolling page, ⌘⇧5 records MP4. Capture or record **just one window** from the ⌘⇧5 palette, with its own save folder.
+- **External displays:** brightness and volume over DDC/CI, and **input switching**. Press **Identify inputs** once in Settings › Screen: the Mac asks the display which inputs it has and which one it's on, and remembers it by model and serial number, so unplugging and replugging keeps everything. Name the inputs ("PS5"), hide the ones you don't use, test one with **Try**, then pick an input right from the menu bar. Limits: it depends on the display (some ignore the command; some LG and Samsung models need **Try another way**); once a display switches away the Mac can no longer talk to it, so come back with the display's own button or from the other device; Apple silicon only, and not through DisplayLink docks.
 - **Quick features:** equalizer, volume leveler, the Files window, grouped ⌘Tab view, back/forward with mouse buttons in Finder, instant Dock opening while dragging a file.
 
 ## Only what you use
