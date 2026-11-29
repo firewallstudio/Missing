@@ -25,6 +25,8 @@ struct MonitorsCardContent: View {
                 Button { monitors.refresh(rescan: true) } label: { Label(L("Yenile"), systemImage: "arrow.clockwise") }
             }
         }
+        .onAppear { monitors.inputs.cardAppeared() }
+        .onDisappear { monitors.inputs.cardDisappeared() }
         .alert(monitors.inputs.confirmRequest.map { L("%@ girişine geçilsin mi?", $0.inputName) } ?? "",
                isPresented: Binding(get: { monitors.inputs.confirmRequest != nil },
                                     set: { if !$0, monitors.inputs.confirmRequest != nil { monitors.inputs.answerConfirm(false) } })) {
@@ -124,7 +126,9 @@ struct MonitorInputsSection: View {
 
     @ViewBuilder private func identified(_ p: MonitorProfile, flow: MonitorInputsModel.Flow?) -> some View {
         let key = display.key
-        let mac = model.macInput(for: display)
+        let mac = p.macInput
+        // "Şu an": sadece monitörden okunmuş değer; bilinmiyorsa işaret yok
+        let current = monitors.displays.first { $0.id == display.id }?.input
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(L("Girişler")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.55))
@@ -138,6 +142,14 @@ struct MonitorInputsSection: View {
                 Spacer()
                 Menu {
                     Button(L("Yeniden tanımla")) { model.identify(display) }
+                    Menu(L("Bu Mac bu girişte")) {
+                        ForEach(p.inputs) { i in
+                            Button { model.setMacInput(key, value: i.value) } label: {
+                                if i.value == mac { Label(i.name, systemImage: "checkmark") } else { Text(i.name) }
+                            }
+                        }
+                    }
+                    Divider()
                     Button(L("Unut"), role: .destructive) { model.forget(key) }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.system(size: 13))
@@ -150,14 +162,21 @@ struct MonitorInputsSection: View {
                 .help(L("Girişler"))
             }
             ForEach(p.inputs) { input in
-                inputRow(input, key: key, isMac: input.value == mac, busy: flow != nil)
-                if let q = question(for: input, flow: flow) { q }
+                inputRow(input, key: key, isMac: input.value == mac, mac: mac, current: current, busy: flow != nil)
+                if let q = question(for: input, isMac: input.value == mac, flow: flow) { q }
             }
         }
     }
 
-    private func inputRow(_ input: MonitorInput, key: MonitorKey, isMac: Bool, busy: Bool) -> some View {
-        HStack(spacing: 8) {
+    private func inputRow(_ input: MonitorInput, key: MonitorKey, isMac: Bool, mac: Int?, current: Int?, busy: Bool) -> some View {
+        let isCurrent = current == input.value
+        return HStack(spacing: 8) {
+            // Şu an: küçük dolu nokta
+            Circle()
+                .fill(Color.white.opacity(isCurrent ? 0.85 : 0))
+                .frame(width: 6, height: 6)
+                .frame(width: 8)
+                .help(isCurrent ? L("Monitör şu an bu girişte") : "")
             Image(systemName: input.kind.symbol)
                 .font(.system(size: 12))
                 .frame(width: 20)
@@ -175,6 +194,7 @@ struct MonitorInputsSection: View {
             }
             Spacer(minLength: 4)
             testMark(input.test)
+            // Bu Mac'in girişi gizlenemez (panelden geri dönmenin yolu)
             Button { model.setHidden(key, value: input.value, hidden: !input.hidden) } label: {
                 Image(systemName: input.hidden ? "eye.slash" : "eye")
                     .font(.system(size: 12))
@@ -182,15 +202,34 @@ struct MonitorInputsSection: View {
                     .foregroundStyle(.white.opacity(input.hidden ? 0.4 : 0.7))
             }
             .buttonStyle(.borderless)
+            .opacity(isMac ? 0 : 1)
+            .allowsHitTesting(!isMac)
             .help(input.hidden ? L("Menüde göster") : L("Menüde gizle"))
-            Button(L("Dene")) { model.requestTest(display, value: input.value) }
-                .controlSize(.small)
-                .disabled(busy)
-                .opacity(isMac ? 0 : 1)
-                .allowsHitTesting(!isMac)
-                .help(L("Monitörü bu girişe geçirip dener"))
+            ZStack(alignment: .trailing) {
+                // Aynı genişlik: satırlar hizalı kalsın
+                Button(L("Geri dön")) {}.controlSize(.small).hidden()
+                if isMac {
+                    if let current, current != input.value, !busy {
+                        Button(L("Geri dön")) { model.returnToMac(display) }
+                            .controlSize(.small)
+                            .help(L("Monitörü bu Mac'in girişine geri geçirir"))
+                    }
+                } else {
+                    Button(L("Dene")) { model.requestTest(display, value: input.value) }
+                        .controlSize(.small)
+                        .disabled(busy || isCurrent)
+                        .help(L("Monitörü bu girişe geçirip dener"))
+                }
+            }
         }
         .frame(minHeight: 24)
+        .padding(.vertical, 1)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.white.opacity(isCurrent ? 0.05 : 0)))
+        .contextMenu {
+            if !isMac {
+                Button(L("Bu Mac bu girişte")) { model.setMacInput(key, value: input.value) }
+            }
+        }
     }
 
     @ViewBuilder private func testMark(_ t: InputTest) -> some View {
@@ -204,11 +243,23 @@ struct MonitorInputsSection: View {
         }
     }
 
+    /// Ne gözlendi: kutunun ipucu
+    private func observationHelp(_ o: SwitchObservation) -> String {
+        if o.resent { return L("Komut iki kez gönderildi ama monitör uygulamadı") }
+        return L("Komut gönderildi ama monitör uygulamadı")
+    }
+
     /// Bu girişin altındaki soru / durum satırı
-    private func question(for input: MonitorInput, flow: MonitorInputsModel.Flow?) -> AnyView? {
+    private func question(for input: MonitorInput, isMac: Bool, flow: MonitorInputsModel.Flow?) -> AnyView? {
         let key = display.key, v = input.value
         switch flow {
         case .switching(v):
+            return AnyView(questionBox {
+                ProgressView().controlSize(.small)
+                Text(L("Geçiliyor…")).font(.system(size: 12))
+                Spacer()
+            })
+        case .returning where isMac:
             return AnyView(questionBox {
                 ProgressView().controlSize(.small)
                 Text(L("Geçiliyor…")).font(.system(size: 12))
@@ -222,15 +273,24 @@ struct MonitorInputsSection: View {
                 Button(L("Evet")) { model.answer(key, value: v, worked: true) }.controlSize(.small)
                 Button(L("Hayır")) { model.answer(key, value: v, worked: false) }.controlSize(.small)
             })
-        case .neverLeft(v):
+        case .neverLeft(v, let obs):
             return AnyView(questionBox {
-                Text(L("Monitör geçmedi, hâlâ bu Mac'te")).font(.system(size: 12, weight: .medium))
+                Text(L("Monitör geçmedi")).font(.system(size: 12, weight: .medium))
                     .lineLimit(1).truncationMode(.tail)
+                    .help(observationHelp(obs))
                 Spacer(minLength: 6)
                 if model.nextMethod(for: key) != nil {
                     Button(L("Başka yöntemle dene")) { model.tryAlternate(display, value: v) }.controlSize(.small)
                         .help(L("Bu marka için bilinen başka bir komutu dener"))
                 }
+                Button(L("Tamam")) { model.dismiss(key) }.controlSize(.small)
+            })
+        case .returnFailed(let obs) where isMac:
+            return AnyView(questionBox {
+                Text(L("Monitör geçmedi")).font(.system(size: 12, weight: .medium))
+                    .lineLimit(1).truncationMode(.tail)
+                    .help(observationHelp(obs))
+                Spacer(minLength: 6)
                 Button(L("Tamam")) { model.dismiss(key) }.controlSize(.small)
             })
         case .failed(v):
@@ -252,7 +312,7 @@ struct MonitorInputsSection: View {
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Brand.red.opacity(0.18)))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Brand.red.opacity(0.45), lineWidth: 1))
-            .padding(.leading, 28)
+            .padding(.leading, 44)
     }
 }
 
@@ -328,24 +388,26 @@ struct PanelMonitorRow: View {
     }
 
     @ViewBuilder private func inputChips(_ p: MonitorProfile) -> some View {
-        let current = monitors.inputs.macInput(for: display)
+        // Vurgulanan: monitörün şu anki girişi (okunan ya da az önce seçilen); bilinmiyorsa hiçbiri
+        let current = monitors.displays.first { $0.id == display.id }?.currentInput
         let visible = p.visibleInputs
         if visible.contains(where: { $0.value != current }) {
             let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: min(visible.count, 3))
             LazyVGrid(columns: columns, spacing: 4) {
-                ForEach(visible) { input in chip(input, on: input.value == current) }
+                ForEach(visible) { input in chip(input, on: input.value == current, mac: input.value == p.macInput) }
             }
             .padding(.top, 2)
         }
     }
 
-    private func chip(_ input: MonitorInput, on: Bool) -> some View {
+    private func chip(_ input: MonitorInput, on: Bool, mac: Bool) -> some View {
         Button {
             guard !on else { return }
             monitors.inputs.select(display, value: input.value)
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: input.kind.symbol).font(.system(size: 9.5, weight: .semibold))
+                // Bu Mac'in girişi dizüstü simgesiyle
+                Image(systemName: mac ? "laptopcomputer" : input.kind.symbol).font(.system(size: 9.5, weight: .semibold))
                 Text(input.shortName)
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .lineLimit(1)
@@ -359,6 +421,6 @@ struct PanelMonitorRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(MenuRowStyle(radius: 8))
-        .help(input.name)
+        .help(mac ? L("%@ · Bu Mac", input.name) : input.name)
     }
 }

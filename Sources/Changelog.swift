@@ -16,6 +16,18 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.5.1", items: [
+            ("\"Bu Mac\" etiketi artık hep Mac'in bağlı olduğu girişte kalır; geçişlerle yer değiştirmez. Yanlışsa ⋯ menüsündeki Bu Mac bu girişte ile düzelt",
+             "The \"This Mac\" tag now always stays on the input the Mac is plugged into and no longer moves when you switch; if it's wrong, fix it with This Mac is on this input in the ⋯ menu"),
+            ("Monitörün şu an gösterdiği giriş ayrıca gösterilir: Ayarlar'da küçük bir nokta, menü panelinde vurgulu düğme. Okunamazsa tahmin edilmez, hiçbir şey işaretlenmez",
+             "The input the display is showing right now is shown separately: a small dot in Settings and the highlighted button in the menu bar panel. If it can't be read, nothing is marked instead of a guess"),
+            ("Monitör başka girişteyken Mac'e bağlı kalırsa (çoğunlukla HDMI) Mac'in satırında Geri dön düğmesi çıkar",
+             "When the display shows another input but stays connected to the Mac (usually over HDMI), the Mac's row gets a Switch back button"),
+            ("Mac'in kendi girişi artık \"çalışmadı\" olarak işaretlenip gizlenemez; bu durumda kalmış profiller kendiliğinden onarılır. Dene, kararını göndermeden hemen önce okunan girişe göre verir; geçiş görünmezse komutu bir kez daha gönderir",
+             "The Mac's own input can no longer be marked as not working and hidden, and profiles left that way are repaired automatically. Try now judges the result from the input read just before sending, and resends the command once if the switch doesn't show"),
+            ("Durum daha taze: Ayarlar açıkken, panel açılınca, ekranlar değişince ve her geçişten sonra giriş yeniden okunur (en sık 2 saniyede bir)",
+             "Fresher state: the input is read again while Settings is open, when the panel opens, when displays change and after every switch (at most every 2 seconds)"),
+        ]),
         ChangelogEntry(version: "4.5.0", items: [
             ("Yeni: harici monitörün girişini menü çubuğundan değiştir. Ayarlar › Ekran › Harici monitörler'de bir kez Girişleri tanımla'ya bas: Mac, monitörün hangi girişleri olduğunu (DisplayPort, HDMI, USB-C…) ve şu an hangisinde olduğunu kendisi öğrenir; hiçbir şey yazman gerekmez",
              "New: switch an external display's input from the menu bar. In Settings › Screen › External displays, press Identify inputs once: the Mac finds out by itself which inputs the display has (DisplayPort, HDMI, USB-C…) and which one it's on; you don't type anything"),

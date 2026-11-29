@@ -6,6 +6,13 @@ import Combine
 // Profil monitörün EDID kimliğiyle saklanır; monitör çıkarılıp takılınca (yeni CGDirectDisplayID ile bile)
 // kendiliğinden bulunur. Akışların durumu bellekte, kimliğe bağlı: monitör girişi değiştirip Mac'ten
 // kopunca soru kaybolmaz, geri gelince sorulur.
+//
+// İki ayrı bilgi var, karıştırılmamalı:
+//  - "Bu Mac" = profildeki macInput: bu Mac'in kablosunun takılı olduğu giriş. Tanımlarken okunur, geçişlerle değişmez;
+//    yanlışsa kullanıcı "Bu Mac bu girişte" ile düzeltir.
+//  - "Şu an" = monitörün o anda gösterdiği giriş (Display.input), her okumada yenilenir. Bilinmiyorsa gösterilmez.
+// Dizüstünde Mac'in ekranı açıkken harici monitör başka girişe geçse de macOS onu bağlı sayabilir (HDMI): o zaman
+// okumalar sürer ve geçişin olup olmadığı okumayla anlaşılır.
 
 /// Ayarlar'da onay penceresi için istek
 struct InputConfirm: Identifiable, Equatable {
@@ -15,20 +22,48 @@ struct InputConfirm: Identifiable, Equatable {
     let inputName: String
 }
 
+/// Bir geçişte ne gözlendi (Ayarlar'da ipucu olarak gösterilir)
+struct SwitchObservation: Equatable {
+    /// Göndermeden hemen önce okunan giriş (okunamadıysa nil)
+    var before: Int?
+    /// Göndermeden ~2 sn sonra okunan
+    var first: Int?
+    /// Monitör uygulamadı göründüğü için komut bir kez daha gönderildi
+    var resent = false
+    /// Son okuma
+    var last: Int?
+    /// Monitör Mac'ten koptu
+    var gone = false
+    /// Monitör zaten bu girişteydi: hiçbir şey gönderilmedi
+    var skipped = false
+}
+
 @MainActor final class MonitorInputsModel: ObservableObject {
     enum Flow: Equatable {
         /// Otomatik kısım sürüyor
         case identifying
         /// Monitör DDC'de hiç yanıt vermedi
         case unsupported
-        /// Geçiş gönderildi, sonucu bekleniyor
+        /// Deneme geçişi gönderildi, sonucu bekleniyor
         case switching(Int)
-        /// "HDMI 2'ye geçti mi?"
+        /// "HDMI 2 girişine geçti mi?" (monitör koptu ya da okunamadı)
         case asking(Int)
-        /// Monitör hiç ayrılmadı: hâlâ eski girişte
-        case neverLeft(Int)
+        /// Monitör hâlâ ilk girişi gösteriyor
+        case neverLeft(Int, SwitchObservation)
         /// "Hayır" dendi ve denenmemiş başka bir yöntem var
         case failed(Int)
+        /// "Geri dön" gönderildi
+        case returning
+        /// "Geri dön" gönderildi ama monitör uygulamadı
+        case returnFailed(SwitchObservation)
+
+        /// Durumun yenilenmesi önemli mi (zamanlayıcı bunun için çalışır)
+        var wantsFreshInput: Bool {
+            switch self {
+            case .switching, .asking, .returning: return true
+            default: return false
+            }
+        }
     }
 
     @Published private(set) var profiles: [String: MonitorProfile]
@@ -42,16 +77,22 @@ struct InputConfirm: Identifiable, Equatable {
     /// Onay sorusu. Varsayılanı Ayarlar'daki pencereyi açar; deneme düzeneği kendi kapanışını verir.
     var confirm: ((InputConfirm, @escaping (Bool) -> Void) -> Void)?
     private var confirmCompletion: ((Bool) -> Void)?
-    /// Geçişten sonra monitörün ayrılıp ayrılmadığına bakmadan önce beklenen süre
-    var checkDelay: TimeInterval = 3
-    /// Geçişten önce okunan giriş (ayrılmadı mı diye karşılaştırmak için)
-    private var beforeSwitch: [String: Int] = [:]
+    /// Geçişten sonra okumadan önce beklenen süre (tekrar gönderimde bir kez daha)
+    var verifyDelay: TimeInterval = 2.2
+    /// Panelden geçişten sonra yeniden okuma
+    var afterSelectDelay: TimeInterval = 3
+    /// Kart açıkken ya da akış sürerken giriş bu aralıkla yenilenir
+    var pollInterval: TimeInterval = 5
     private var switchToken: [String: UUID] = [:]
+    /// Ayarlar kartı ekranda mı (görünüm bildirir)
+    private var cardVisible = 0
+    /// Yenileme zamanlayıcısı çalışıyor mu (denemeler için açık)
+    private(set) var pollActive = false
 
     init(store: MonitorProfileStore, after: @escaping (TimeInterval, @escaping () -> Void) -> Void) {
         self.store = store
         self.after = after
-        profiles = store.load()
+        profiles = store.load()       // eski profiller burada onarılır (MonitorProfile.migrate)
     }
 
     func profile(for key: MonitorKey) -> MonitorProfile? { profiles[key.string] }
@@ -70,9 +111,51 @@ struct InputConfirm: Identifiable, Equatable {
         save()
     }
 
-    /// Mac'in şu an bağlı olduğu giriş: son okunan, yoksa tanımlarken okunan
-    func macInput(for d: Monitors.Display) -> Int? {
-        d.input ?? profile(for: d.key)?.macInput
+    /// Akışı değiştir; biten akıştan sonra giriş yeniden okunur, zamanlayıcı gerekiyorsa başlar
+    private func setFlow(_ key: MonitorKey, _ f: Flow?) {
+        let old = flows[key.string]
+        flows[key.string] = f
+        if old != nil, f == nil, let d = display(key) { monitors?.readInput(d.id) { _ in } }
+        ensurePolling()
+    }
+
+    /// Bu Mac'in girişi (profilde saklı; geçişlerle değişmez)
+    func macInput(for d: Monitors.Display) -> Int? { profile(for: d.key)?.macInput }
+
+    /// Deneme sonucunu yaz. Mac'in kendi girişi hiçbir zaman "çalışmadı" ya da gizli yapılmaz.
+    private func setTest(_ key: MonitorKey, value: Int, _ t: InputTest, hide: Bool) {
+        update(key) { p in
+            guard let i = p.inputs.firstIndex(where: { $0.value == value }) else { return }
+            if value == p.macInput, t == .fails { return }
+            p.inputs[i].test = t
+            p.inputs[i].hidden = value == p.macInput ? false : hide
+        }
+    }
+
+    // MARK: Yenileme
+
+    func cardAppeared() {
+        cardVisible += 1
+        monitors?.refreshInputs()
+        ensurePolling()
+    }
+
+    func cardDisappeared() {
+        cardVisible = max(0, cardVisible - 1)
+    }
+
+    private var needsPolling: Bool { cardVisible > 0 || flows.values.contains { $0.wantsFreshInput } }
+
+    private func ensurePolling() {
+        guard !pollActive, needsPolling else { return }
+        pollActive = true
+        after(pollInterval) { [weak self] in MainActor.assumeIsolated { self?.pollTick() } }
+    }
+
+    private func pollTick() {
+        guard needsPolling else { pollActive = false; return }
+        monitors?.refreshInputs()
+        after(pollInterval) { [weak self] in MainActor.assumeIsolated { self?.pollTick() } }
     }
 
     // MARK: Tanımla
@@ -80,7 +163,7 @@ struct InputConfirm: Identifiable, Equatable {
     func identify(_ d: Monitors.Display) {
         guard let t = d.transport, flows[d.key.string] != .identifying, let monitors else { return }
         let key = d.key, name = d.name, id = d.id
-        flows[key.string] = .identifying
+        setFlow(key, .identifying)
         monitors.io.async {
             let outcome = InputIdentifier.run(t, vendor: key.vendor, product: key.product)
             DispatchQueue.main.async {
@@ -91,22 +174,25 @@ struct InputConfirm: Identifiable, Equatable {
 
     private func finishIdentify(key: MonitorKey, id: CGDirectDisplayID, name: String, outcome: IdentifyOutcome) {
         if outcome.silent {
-            flows[key.string] = .unsupported
+            setFlow(key, .unsupported)
             return
         }
-        flows[key.string] = nil
         let old = profiles[key.string]
         var p = MonitorProfile(name: name, method: outcome.method, inputs: outcome.inputs.map(MonitorInput.init(value:)),
                                macInput: outcome.current, identifiedAt: Date(), estimated: outcome.estimated,
                                capabilities: outcome.capabilities.text)
         if let old { carryOver(from: old, into: &p) }
+        _ = p.repairMacInput()
         profiles[key.string] = p
         save()
-        monitors?.noteInput(outcome.current, for: id)
+        monitors?.recordInputRead(outcome.current, for: id)
+        flows[key.string] = nil
+        ensurePolling()
     }
 
     /// Yeniden tanımlarken: hâlâ var olan girişlerin adı, gizliliği ve deneme sonucu korunur;
-    /// kullanıcı başka yöntem denediyse o yöntem kalır
+    /// kullanıcı başka yöntem denediyse o yöntem kalır. Bu Mac'in girişi de korunur: monitör o sırada başka bir
+    /// cihazı gösteriyor olabilir, okunan değer Mac'in girişi olmayabilir (yanlışsa kullanıcı elle düzeltir).
     private func carryOver(from old: MonitorProfile, into p: inout MonitorProfile) {
         for i in p.inputs.indices {
             guard let o = old.inputs.first(where: { $0.value == p.inputs[i].value }) else { continue }
@@ -118,21 +204,26 @@ struct InputConfirm: Identifiable, Equatable {
             p.method = old.method
         }
         p.triedMethods = old.triedMethods
+        if let m = old.macInput {
+            p.macInput = m
+            if !p.inputs.contains(where: { $0.value == m }) { p.inputs.append(MonitorInput(value: m)) }
+        }
     }
 
     /// Monitör yanıt vermedi ama kullanıcı yine de denemek istiyor: tahmini liste
     func tryAnyway(_ d: Monitors.Display) {
-        flows[d.key.string] = nil
         var p = MonitorProfile(name: d.name, method: .standard60, inputs: InputCatalog.fallback.map(MonitorInput.init(value:)),
                                macInput: nil, identifiedAt: Date(), estimated: true, capabilities: nil)
         if let old = profiles[d.key.string] { carryOver(from: old, into: &p) }
         profiles[d.key.string] = p
         save()
+        setFlow(d.key, nil)
     }
 
     func forget(_ key: MonitorKey) {
         profiles[key.string] = nil
         flows[key.string] = nil
+        switchToken[key.string] = nil
         save()
     }
 
@@ -146,23 +237,78 @@ struct InputConfirm: Identifiable, Equatable {
         }
     }
 
+    /// Gizle / göster. Bu Mac'in girişi gizlenemez: panelden geri dönmenin tek yolu o düğme.
     func setHidden(_ key: MonitorKey, value: Int, hidden: Bool) {
         update(key) { p in
-            guard let i = p.inputs.firstIndex(where: { $0.value == value }) else { return }
+            guard let i = p.inputs.firstIndex(where: { $0.value == value }), !(hidden && value == p.macInput) else { return }
             p.inputs[i].hidden = hidden
+        }
+    }
+
+    /// "Bu Mac bu girişte": etiketi elle taşı
+    func setMacInput(_ key: MonitorKey, value: Int) {
+        update(key) { p in
+            guard p.inputs.contains(where: { $0.value == value }) else { return }
+            p.macInput = value
+            _ = p.repairMacInput()
+            if let i = p.inputs.firstIndex(where: { $0.value == value }) { p.inputs[i].hidden = false }
+        }
+    }
+
+    // MARK: Geçiş (Dene ve Geri dön için ortak)
+
+    /// Göndermeden hemen önce oku; gönder; ~2 sn sonra oku; monitör hâlâ bağlı ve eski girişteyse aynı komutu
+    /// bir kez daha gönder ve yeniden oku. Okunamayan durumda karar verilmez.
+    private func runSwitch(_ key: MonitorKey, value: Int, token: UUID, done: @escaping (SwitchObservation) -> Void) {
+        guard let monitors, let d0 = display(key), let p = profile(for: key) else { done(SwitchObservation(gone: true)); return }
+        let cmd = p.method.command(for: value)
+        let valid: () -> Bool = { [weak self] in self?.switchToken[key.string] == token }
+        monitors.readInput(d0.id, fresh: true) { [weak self] before in
+            guard let self, valid() else { return }
+            var obs = SwitchObservation(before: before)
+            if before == value { obs.skipped = true; done(obs); return }
+            guard let d = self.display(key) else { obs.gone = true; done(obs); return }
+            monitors.sendInput(cmd, to: d.id)
+            monitors.noteInput(value, for: d.id)
+            self.after(self.verifyDelay) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, valid() else { return }
+                    guard let d = self.display(key), d.ddc else { obs.gone = true; done(obs); return }
+                    monitors.readInput(d.id, fresh: true) { [weak self] first in
+                        guard let self, valid() else { return }
+                        obs.first = first
+                        obs.last = first
+                        guard let first, let before, first == before, first != value else { done(obs); return }
+                        obs.resent = true
+                        monitors.sendInput(cmd, to: d.id)
+                        self.after(self.verifyDelay) { [weak self] in
+                            MainActor.assumeIsolated {
+                                guard let self, valid() else { return }
+                                guard let d = self.display(key), d.ddc else { obs.gone = true; done(obs); return }
+                                monitors.readInput(d.id, fresh: true) { last in
+                                    guard valid() else { return }
+                                    obs.last = last
+                                    done(obs)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
     // MARK: Dene
 
-    /// "Dene": önce onay, sonra geçiş
+    /// "Dene": önce onay, sonra geçiş. Bu Mac'in girişi denenmez.
     func requestTest(_ d: Monitors.Display, value: Int) {
-        guard let p = profile(for: d.key), let input = p.inputs.first(where: { $0.value == value }) else { return }
+        guard let p = profile(for: d.key), value != p.macInput,
+              let input = p.inputs.first(where: { $0.value == value }) else { return }
         let req = InputConfirm(monitor: d.name, value: value, inputName: input.name)
         let key = d.key
         let done: (Bool) -> Void = { [weak self] ok in
-            guard ok, let self, let d = self.display(key) else { return }
-            self.performTest(d, value: value)
+            guard ok, let self, self.display(key) != nil else { return }
+            self.performTest(key, value: value)
         }
         if let confirm { confirm(req, done) } else {
             confirmCompletion = done
@@ -178,57 +324,62 @@ struct InputConfirm: Identifiable, Equatable {
         c?(ok)
     }
 
-    private func performTest(_ d: Monitors.Display, value: Int) {
-        guard let p = profile(for: d.key), let monitors else { return }
-        let key = d.key
+    private func performTest(_ key: MonitorKey, value: Int) {
+        guard let p = profile(for: key) else { return }
         if !p.triedMethods.contains(p.method) { update(key) { $0.triedMethods.append($0.method) } }
-        if let before = macInput(for: d) { beforeSwitch[key.string] = before } else { beforeSwitch[key.string] = nil }
         let token = UUID()
         switchToken[key.string] = token
-        flows[key.string] = .switching(value)
-        monitors.sendInput(p.method.command(for: value), to: d.id)
-        after(checkDelay) { [weak self] in
-            MainActor.assumeIsolated { self?.checkSwitch(key, value: value, token: token) }
+        setFlow(key, .switching(value))
+        runSwitch(key, value: value, token: token) { [weak self] obs in
+            self?.concludeTest(key, value: value, obs)
         }
     }
 
-    /// ~3 sn sonra: monitör hâlâ buradaysa ve eski girişi gösteriyorsa "geçmedi" denir; değilse sorulur
-    private func checkSwitch(_ key: MonitorKey, value: Int, token: UUID) {
-        guard switchToken[key.string] == token, flows[key.string] == .switching(value) else { return }
-        guard let d = display(key), d.ddc, let monitors else {
-            flows[key.string] = .asking(value)
+    /// Sonuç:
+    ///  - zaten oradaydı → hiçbir şey
+    ///  - koptu ya da okunamadı → sor
+    ///  - hâlâ bağlı ve okunan = istenen → çalışıyor (sormaya gerek yok: monitörün kendisi söylüyor)
+    ///  - hâlâ bağlı, okunan = önceki → "Monitör geçmedi"; "çalışmadı" sadece monitör bu Mac'teyken işaretlenir
+    ///    (başka bir cihazı gösterirken yazmaları yok sayan monitörler var: girişin suçu olmayabilir)
+    private func concludeTest(_ key: MonitorKey, value: Int, _ obs: SwitchObservation) {
+        guard flows[key.string] == .switching(value) || flows[key.string] == .asking(value) else { return }
+        switchToken[key.string] = nil
+        if obs.skipped { setFlow(key, nil); return }
+        if obs.gone { setFlow(key, .asking(value)); return }
+        if obs.last == value {
+            setTest(key, value: value, .works, hide: false)
+            setFlow(key, nil)
             return
         }
-        let before = beforeSwitch[key.string]
-        monitors.readInput(d.id) { [weak self] now in
-            guard let self, self.switchToken[key.string] == token, self.flows[key.string] == .switching(value) else { return }
-            if let now, let before, now == before, now != value {
-                self.update(key) { p in
-                    if let i = p.inputs.firstIndex(where: { $0.value == value }) { p.inputs[i].test = .fails }
-                }
-                self.flows[key.string] = .neverLeft(value)
-            } else {
-                self.flows[key.string] = .asking(value)
-            }
+        if let last = obs.last, let before = obs.before, last == before {
+            if before == profile(for: key)?.macInput { setTest(key, value: value, .fails, hide: false) }
+            setFlow(key, .neverLeft(value, obs))
+            return
         }
+        setFlow(key, .asking(value))
     }
 
     /// Monitör listesi değişti: geçiş sırasında kaybolan monitör için soru hazır olsun
     func displaysChanged() {
         let present = Set(monitors?.displays.map(\.key.string) ?? [])
-        for (k, f) in flows {
-            if case .switching(let v) = f, !present.contains(k) { flows[k] = .asking(v) }
+        for (k, f) in flows where !present.contains(k) {
+            switch f {
+            case .switching(let v):
+                flows[k] = .asking(v)
+                switchToken[k] = nil
+            case .returning:
+                flows[k] = nil
+                switchToken[k] = nil
+            default: break
+            }
         }
+        ensurePolling()
     }
 
     /// "Geçti mi?" yanıtı
     func answer(_ key: MonitorKey, value: Int, worked: Bool) {
-        update(key) { p in
-            guard let i = p.inputs.firstIndex(where: { $0.value == value }) else { return }
-            p.inputs[i].test = worked ? .works : .fails
-            p.inputs[i].hidden = !worked
-        }
-        flows[key.string] = (!worked && nextMethod(for: key) != nil) ? .failed(value) : nil
+        setTest(key, value: value, worked ? .works : .fails, hide: !worked)
+        setFlow(key, (!worked && nextMethod(for: key) != nil) ? .failed(value) : nil)
     }
 
     /// Denenmemiş başka yöntem (üreticiye göre)
@@ -245,18 +396,44 @@ struct InputConfirm: Identifiable, Equatable {
             p.method = m
             if let i = p.inputs.firstIndex(where: { $0.value == value }) { p.inputs[i].hidden = false; p.inputs[i].test = .untested }
         }
-        flows[d.key.string] = nil
+        setFlow(d.key, nil)
         requestTest(d, value: value)
     }
 
-    func dismiss(_ key: MonitorKey) { flows[key.string] = nil }
+    func dismiss(_ key: MonitorKey) { setFlow(key, nil) }
+
+    // MARK: Geri dön
+
+    /// Monitör bağlıyken başka bir girişteyse Bu Mac'in girişine döner: onaysız, sorusuz; başarıda iz bırakmaz
+    func returnToMac(_ d: Monitors.Display) {
+        guard let mac = macInput(for: d), d.ddc, flows[d.key.string] == nil else { return }
+        let key = d.key, token = UUID()
+        switchToken[key.string] = token
+        setFlow(key, .returning)
+        runSwitch(key, value: mac, token: token) { [weak self] obs in
+            guard let self, self.flows[key.string] == .returning else { return }
+            self.switchToken[key.string] = nil
+            if let last = obs.last, let before = obs.before, last == before, last != mac, !obs.gone {
+                self.setFlow(key, .returnFailed(obs))
+            } else {
+                self.setFlow(key, nil)
+            }
+        }
+    }
 
     // MARK: Menü paneli
 
-    /// Panelden seçim: onaysız, hemen gönderilir
+    /// Panelden seçim: onaysız, hemen gönderilir; birkaç saniye sonra okunur
     func select(_ d: Monitors.Display, value: Int) {
-        guard let p = profile(for: d.key), p.inputs.contains(where: { $0.value == value }), d.ddc else { return }
-        monitors?.sendInput(p.method.command(for: value), to: d.id)
-        monitors?.noteInput(value, for: d.id)
+        guard let p = profile(for: d.key), p.inputs.contains(where: { $0.value == value }), d.ddc, let monitors else { return }
+        monitors.sendInput(p.method.command(for: value), to: d.id)
+        monitors.noteInput(value, for: d.id)
+        let key = d.key
+        after(afterSelectDelay) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let d = self.display(key) else { return }
+                self.monitors?.readInput(d.id) { _ in }
+            }
+        }
     }
 }

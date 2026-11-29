@@ -488,7 +488,8 @@ struct MonitorInput: Codable, Equatable, Identifiable {
 }
 
 struct MonitorProfile: Codable, Equatable {
-    static let currentVersion = 1
+    /// 2 (4.5.1): Mac'in kendi girişi bir denemeyle "çalışmadı" ve gizli olarak kalmış olabilir; yüklerken onarılır
+    static let currentVersion = 2
     static let capabilitiesCap = 2048
 
     var version = MonitorProfile.currentVersion
@@ -544,6 +545,22 @@ struct MonitorProfile: Codable, Equatable {
     }
 
     var visibleInputs: [MonitorInput] { inputs.filter { !$0.hidden } }
+
+    /// Mac'in kendi girişi hiçbir zaman "çalışmadı" / gizli kalmaz (4.5.0'daki hata bunu yapabiliyordu)
+    mutating func repairMacInput() -> Bool {
+        guard let m = macInput, let i = inputs.firstIndex(where: { $0.value == m }), inputs[i].test == .fails else { return false }
+        inputs[i].test = .untested
+        inputs[i].hidden = false
+        return true
+    }
+
+    /// Eski sürümden yükseltme; değiştiyse true
+    mutating func migrate() -> Bool {
+        guard version < MonitorProfile.currentVersion else { return false }
+        _ = repairMacInput()
+        version = MonitorProfile.currentVersion
+        return true
+    }
 }
 
 struct Failable<T: Decodable>: Decodable {
@@ -574,7 +591,11 @@ final class MonitorProfileStore {
     func load() -> [String: MonitorProfile] {
         guard let data = defaults.data(forKey: Self.key),
               let env = try? JSONDecoder().decode(Envelope.self, from: data) else { return [:] }
-        return env.profiles.compactMapValues(\.value)
+        var out = env.profiles.compactMapValues(\.value)
+        var changed = false
+        for k in out.keys where out[k]!.migrate() { changed = true }
+        if changed { save(out) }
+        return out
     }
 
     func save(_ profiles: [String: MonitorProfile]) {

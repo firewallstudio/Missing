@@ -2,6 +2,14 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.5.1
+
+- The "This Mac" tag now always stays on the input the Mac is plugged into and no longer moves when you switch; if it's wrong, fix it with This Mac is on this input in the ⋯ menu
+- The input the display is showing right now is shown separately: a small dot in Settings and the highlighted button in the menu bar panel. If it can't be read, nothing is marked instead of a guess
+- When the display shows another input but stays connected to the Mac (usually over HDMI), the Mac's row gets a Switch back button
+- The Mac's own input can no longer be marked as not working and hidden, and profiles left that way are repaired automatically. Try now judges the result from the input read just before sending, and resends the command once if the switch doesn't show
+- Fresher state: the input is read again while Settings is open, when the panel opens, when displays change and after every switch (at most every 2 seconds)
+
 ## 4.5.0
 
 - New: switch an external display's input from the menu bar. In Settings › Screen › External displays, press Identify inputs once: the Mac finds out by itself which inputs the display has (DisplayPort, HDMI, USB-C…) and which one it's on; you don't type anything

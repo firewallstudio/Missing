@@ -157,9 +157,14 @@ struct MonitorEnvironment {
         var volumeSupported = true
         /// Ses bir kez okunabildiyse sonraki geçici okuma hatalarında kaydırıcı gizlenmez
         var volumeSeen = false
-        /// Son bilinen giriş (0x60); okunamazsa eskisi kalır
+        /// Monitörün şu an gösterdiği giriş, monitörden okunmuş (0x60). Okunamazsa nil: bilinmiyor.
+        /// (Bu Mac'in girişi başka bir şey: profildeki macInput.)
         var input: Int?
+        /// Bizim gönderdiğimiz geçişten sonra varsayılan giriş; bir sonraki başarılı okumaya kadar geçici
+        var provisionalInput: Int?
         var ddc: Bool { transport != nil }
+        /// Panelde vurgulanan: geçici değer varsa o, yoksa okunan
+        var currentInput: Int? { provisionalInput ?? input }
     }
 
     @Published private(set) var displays: [Display] = []
@@ -205,7 +210,7 @@ struct MonitorEnvironment {
                 disp.brightnessMax = old.brightnessMax; disp.volumeMax = old.volumeMax
                 disp.volumeSupported = old.volumeSupported
                 disp.volumeSeen = old.volumeSeen
-                if old.key == disp.key { disp.input = old.input }
+                if old.key == disp.key { disp.input = old.input; disp.provisionalInput = old.provisionalInput }
             }
             list.append(disp)
         }
@@ -234,7 +239,7 @@ struct MonitorEnvironment {
                 }
             }
             // Tanımlanmış monitörde şu anki giriş de okunur (parlaklık / sesten sonra, onları bekletmeden)
-            if inputs.profile(for: d.key) != nil { readInput(id) { _ in } }
+            if inputs.profile(for: d.key) != nil { readInput(id) { _ in } }     // en çok 2 sn'de bir
         }
     }
 
@@ -263,9 +268,21 @@ struct MonitorEnvironment {
         enqueue("\(id)-input", Job(display: id, transport: t, vcp: cmd.vcp, source: cmd.source, value: Int(cmd.value)))
     }
 
-    /// Şu anki girişi oku (0x60); okunursa `input` güncellenir, okunamazsa eskisi kalır
-    func readInput(_ id: CGDirectDisplayID, completion: @escaping (Int?) -> Void) {
+    /// Giriş okumaları arasında en az bu kadar beklenir (monitör başına; arka plan yenilemeleri için)
+    var minInputReadInterval: TimeInterval = 2
+    private var inputReadAt: [CGDirectDisplayID: Date] = [:]
+    private var inputWaiters: [CGDirectDisplayID: [(Int?) -> Void]] = [:]
+
+    /// Şu anki girişi oku (0x60, ana iş parçacığı dışında). Aynı anda istenen okumalar birleşir.
+    /// fresh: false ise son okuma 2 sn'den yeniyse yeniden okunmaz, son okunan döner.
+    /// Okunursa `input` güncellenir ve geçici değer silinir; okunamazsa `input` nil olur (bilinmiyor).
+    func readInput(_ id: CGDirectDisplayID, fresh: Bool = false, completion: @escaping (Int?) -> Void) {
         guard let d = displays.first(where: { $0.id == id }), let t = d.transport else { completion(nil); return }
+        if inputWaiters[id] != nil { inputWaiters[id]!.append(completion); return }
+        if !fresh, let at = inputReadAt[id], Date().timeIntervalSince(at) < minInputReadInterval {
+            completion(d.input); return
+        }
+        inputWaiters[id] = [completion]
         let key = d.key
         io.async {
             let r = DDCOps.get(t, vcp: 0x60)
@@ -276,19 +293,35 @@ struct MonitorEnvironment {
                         let p = self.inputs.profile(for: key)
                         value = (p?.method ?? .standard60).normalize(read: c & 0xFF, known: p?.inputs.map(\.value) ?? [])
                     }
-                    if let value, let i = self.displays.firstIndex(where: { $0.id == id && $0.key == key }) {
+                    self.inputReadAt[id] = Date()
+                    if let i = self.displays.firstIndex(where: { $0.id == id && $0.key == key }) {
                         self.displays[i].input = value
+                        if value != nil { self.displays[i].provisionalInput = nil }
                     }
-                    completion(value)
+                    let waiters = self.inputWaiters.removeValue(forKey: id) ?? []
+                    waiters.forEach { $0(value) }
                 }
             }
         }
     }
 
-    /// Bilinen girişi elle güncelle (geçiş gönderildikten sonra)
+    /// Tanımlı monitörlerin girişini yenile (2 sn'den sık değil)
+    func refreshInputs() {
+        for d in displays where d.ddc && inputs.profile(for: d.key) != nil { readInput(d.id) { _ in } }
+    }
+
+    /// Geçiş gönderildi: monitör muhtemelen bu girişte, ama okununcaya kadar geçici
     func noteInput(_ value: Int?, for id: CGDirectDisplayID) {
         guard let i = displays.firstIndex(where: { $0.id == id }) else { return }
+        displays[i].provisionalInput = value
+    }
+
+    /// Tanımlarken okunan değer gerçek bir okumadır
+    func recordInputRead(_ value: Int?, for id: CGDirectDisplayID) {
+        guard let i = displays.firstIndex(where: { $0.id == id }) else { return }
         displays[i].input = value
+        displays[i].provisionalInput = nil
+        inputReadAt[id] = Date()
     }
 
     private func enqueue(_ key: String, _ job: Job) {
