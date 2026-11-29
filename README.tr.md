@@ -213,6 +213,27 @@ Ekranın kapanmasını ve Mac'in uyumasını engelle: **süresiz** ya da **15 da
 - **Çantada güvenli:** kapağı kapatınca Mac yine uyur ve uyanık tut kendiliğinden kapanır, sonradan devam etmez. Yönetici şifresi gerekmez.
 - **İstersen kapak kapalıyken de:** isteğe bağlı bir ayarla Mac kapak kapalıyken çalışmaya devam eder (bir kez yönetici şifresi ister). Şarjdan çekince, harici ekranı çıkarınca, süre sınırı dolunca ya da pil azalınca yine uyur.
 
+## Temizlik
+
+**Ayarlar › Temizlik** Mac'i denetler ve toparlar; altı bölümü var:
+
+- **Durum:** sağlık puanı, işlemci, bellek, diskler, ağ, pil, sıcaklık ve en çok çalışan işlemler; sen bakarken iki saniyede bir yenilenir.
+- **Temizle:** önbellekleri, günlükleri ve artıkları tarar, boyutlarıyla gruplara ayırıp listeler; kalmasını istediklerinin işaretini kaldır.
+- **Kaldır:** uygulamaların boyutlarıyla. Birini seçince kaldırmadan önce yanında götüreceği her dosyayı görürsün; giriş öğesi ve Dock simgesi de kaldırılır.
+- **Disk:** yeri neyin kapladığını en büyükten başlayarak klasör klasör gösterir, büyük dosyaların listesiyle. Harici disklerde de çalışır.
+- **Projeler:** proje klasörlerindeki `node_modules`, `target`, `DerivedData` gibi derleme artıkları. Son 7 günde değişen projeler listelenmez.
+- **İyileştir:** sistem önbelleklerini ve veritabanlarını yeniden kurar, bozuk tercih dosyalarını onarır. Atlanmasını istediğin görevi **Koru** ile işaretle.
+
+Kaldırdığın her şey **Çöp Sepeti**'ne gider ve Missing Çöp Sepeti'ni hiçbir zaman boşaltmaz; Çöp Sepeti'ni sen boşaltana kadar her şeyi geri alabilirsin. Missing hiçbir zaman yönetici parolası istemez: parola gerektiren öğeler "yönetici gerekir" diye gösterilir ve atlanır.
+
+Bu sürümde olmayanlar: Homebrew ile kurulmuş uygulamaları kaldırma (`brew uninstall` kullan), yönetici gerektiren adımlar ve Mole'nin installer ve slim komutları.
+
+Mole'yi ayrıca kurduysan Korunanlar listesi, İyileştir'in korunan görevleri ve taranan proje klasörleri onun kullandığı dosyaların aynısıdır; bir değişiklik ikisinde de görünür.
+
+Bir uygulamayı ilk kez kaldırırken macOS, Missing'in **System Events**'i (uygulamanın giriş öğesini kaldırmak için) ve macOS 13 ile 14'te **Finder**'ı (dosyalarını Çöp Sepeti'ne taşımak için) denetlemesine izin verip vermeyeceğini sorabilir.
+
+Temizlik, açık kaynaklı Mole'yi ayrı bir program olarak çalıştırır; bkz. [Üçüncü taraf yazılımlar](#üçüncü-taraf-yazılımlar).
+
 ## Gerisi bir tık uzakta
 
 <div align="center"><img src="assets/menu.png" alt="Menü çubuğu paneli" width="560"></div>
@@ -280,5 +301,9 @@ Mac'inden hiçbir şey çıkmaz. Tek ağ isteği GitHub'daki güncelleme denetim
 ```
 
 Tüm sürümler aynı sertifikayla imzalanır (`signing/Missing.pem`, "Missing Code Signing"); macOS izinlerini güncellemelerde korur, güncelleyici de sadece bu sertifikayla imzalı sürümleri kurar. 4.3.22'ye kadarki sürümler `signing/AudioTab.pem` ile imzalıydı; onlardan 4.3.23 ve sonrasına geçmek için bir kere elle indirmek gerekir ve macOS Missing'in izinlerini bir kez yeniden ister.
+
+## Üçüncü taraf yazılımlar
+
+Missing, GNU General Public License v3.0 lisanslı açık kaynak Mac temizleyicisi [Mole](https://github.com/tw93/Mole)'nin `V1.75.0` sürümünü (commit `9c8d45c`) içerir. Mole değiştirilmeden eklenmiştir ve ayrı bir program olarak çalışır; Missing'in MIT lisansı onu kapsamaz. Dosyaları, lisansı ve notları bu depoda [`Vendor/mole/`](Vendor/mole/) klasöründe (`LICENSE`, `VERSION`, `README.md`, `THIRD-PARTY.md`), uygulamada `Missing.app/Contents/Resources/mole/` içindedir. Go programları `analyze` ve `status` dahil tam kaynak kodu: <https://github.com/tw93/Mole/tree/V1.75.0>. Missing'in Mole projesiyle bir bağı yoktur ve Mole tarafından onaylanmamıştır.
 
 <sub>Görseller Missing'in gerçek arayüzünü gösterir; arka plandaki pencere içerikleri temsilidir.</sub>

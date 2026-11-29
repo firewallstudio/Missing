@@ -26,7 +26,7 @@ security find-identity -p codesigning | grep -q "\"$IDENTITY\"" \
   || fail "Anahtar Zinciri'nde \"$IDENTITY\" yok. signing-secrets/Missing.p12 dosyasını çift tıklayıp ekle."
 
 # Kod GitHub'dakiyle aynı olmalı: yayın, tag'in gösterdiği commit'ten derlenir
-[[ -z "$(git status --porcelain -- Sources build.sh VERSION CHANGELOG.md Resources)" ]] \
+[[ -z "$(git status --porcelain -- Sources build.sh VERSION CHANGELOG.md Resources Vendor tools Support)" ]] \
   || fail "Commit'lenmemiş değişiklik var. Önce commit'le ve push et."
 git fetch -q origin main --tags
 [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || fail "Yerel main ile origin/main farklı. Önce push et (ya da pull)."
@@ -53,6 +53,18 @@ REQ="$(sed -n "s/^REQ='\(.*\)'$/\1/p" install.sh)"
 codesign --verify --deep --strict -R "=$REQ" Missing.app || fail "İmza, güncelleyicinin kuralına uymuyor."
 [[ "$(defaults read "$PWD/Missing.app/Contents/Info.plist" CFBundleShortVersionString)" == "$VERSION" ]] || fail "Paketteki sürüm $VERSION değil."
 echo "✔ İmza doğrulandı ($IDENTITY)"
+
+# Gömülü Mole: betikler yerinde, iki Go programı iki mimaride ve aynı sertifikayla imzalı
+MOLE="Missing.app/Contents/Resources/mole"
+[[ -x "$MOLE/mole" && -f "$MOLE/LICENSE" ]] || fail "Pakette Mole yok ($MOLE/mole, LICENSE)."
+for p in analyze status; do
+  ARCHS="$(lipo -archs "$MOLE/bin/$p-go" 2>/dev/null || true)"
+  [[ " $ARCHS " == *" arm64 "* && " $ARCHS " == *" x86_64 "* ]] || fail "Mole $p-go iki mimarili değil ($ARCHS)."
+  codesign --verify --strict -R "=${REQ#*and }" "$MOLE/bin/$p-go" || fail "Mole $p-go imzası geçersiz ya da başka sertifikayla."
+done
+B="Missing.app/Contents/Resources/mole-bridge"
+[[ -f "$B/check-paths.sh" && -x "$B/no-admin/sudo" ]] || fail "Pakette Mole köprüsü eksik ($B/check-paths.sh, no-admin/sudo çalıştırılabilir olmalı)."
+echo "✔ Mole gömülü ($(sed -n 's/^tag=//p' "$MOLE/VERSION"))"
 
 # Temiz zip: ._ / __MACOSX olmasın (düz unzip ile açınca imza bozulmasın)
 rm -f Missing.zip

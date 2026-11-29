@@ -1,0 +1,12 @@
+#!/bin/bash
+# Missing · Mole köprüsü · no-admin/sudo
+#
+# This file is part of Missing's Mole bridge, licensed GPL-3.0-or-later
+# (see ../LICENSE-NOTE.md).
+#
+# Missing, Mole'u çalıştırırken PATH'in başına bu klasörü koyar. Böylece Mole'un
+# adıyla çağırdığı her "sudo" burada biter: parola istenmez, Touch ID penceresi
+# açılmaz, yönetici yetkisi hiçbir zaman kullanılmaz. Mole bunu "yetki verilmedi"
+# olarak görür ve yönetici gerektiren adımları atlar.
+echo "sudo: administrator access is disabled when Mole runs inside Missing" >&2
+exit 1

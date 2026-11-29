@@ -153,7 +153,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 // MARK: - Görünüm
 
 enum SettingsPage: CaseIterable {
-    case features, general, switcher, audio, screen, files, power, awake, quick, mouse, permissions, shortcuts, request, versions, about
+    case features, general, switcher, audio, screen, files, cleanup, power, awake, quick, mouse, permissions, shortcuts, request, versions, about
 
     var title: String {
         switch self {
@@ -163,6 +163,7 @@ enum SettingsPage: CaseIterable {
         case .audio: return L("Ses")
         case .screen: return L("Ekran")
         case .files: return L("Dosyalar")
+        case .cleanup: return L("Temizlik")
         case .power: return L("Pil ve Şarj")
         case .awake: return L("Uyanık Tut")
         case .quick: return L("Hızlı Özellikler")
@@ -183,6 +184,7 @@ enum SettingsPage: CaseIterable {
         case .audio: return "speaker.wave.2.fill"
         case .screen: return "camera.viewfinder"
         case .files: return "folder.fill"
+        case .cleanup: return "sparkles"
         case .power: return "battery.75percent"
         case .awake: return KeepAwake.symbol
         case .quick: return "bolt.fill"
@@ -258,6 +260,7 @@ struct SettingsView: View {
         case .power: powerCard
         case .awake: awakeCard
         case .files: filesTab
+        case .cleanup: CleanupTab(controller: CleanupController.shared)
         case .quick: quickTab
         case .mouse: MouseSettingsPage(model: MouseModel.shared, devices: MouseDevices.shared)
         case .permissions: permissionsTab

@@ -213,6 +213,27 @@ Stop the display from turning off and the Mac from sleeping: **indefinitely**, o
 - **Safe in a bag:** closing the lid still puts the Mac to sleep, and keep awake turns itself off instead of resuming later. No administrator password needed.
 - **Lid closed, if you want it:** an optional setting keeps the Mac working with the lid closed (asks for your administrator password once). It still sleeps as soon as you unplug it, disconnect the external display, hit the time limit or run low on battery.
 
+## Cleanup
+
+**Settings › Cleanup** checks and tidies up the Mac, in six sections:
+
+- **Status:** health score, CPU, memory, disks, network, battery, temperature and the busiest processes, refreshed every two seconds while you look at it.
+- **Clean:** scans caches, logs and leftovers and lists them by group with their sizes; untick what should stay.
+- **Uninstall:** your apps with their sizes. Pick one to see every file it would take with it before you remove it; its login item and Dock icon go too.
+- **Disk:** what takes up space, largest first, folder by folder, with a list of large files. Works on external disks too.
+- **Projects:** build leftovers like `node_modules`, `target` or `DerivedData` in your project folders. Projects changed in the last 7 days aren't listed.
+- **Optimize:** rebuilds system caches and databases and repairs broken preference files. Mark a task **Protect** to skip it.
+
+Everything you remove goes to the **Trash**, and Missing never empties it, so you can put things back until you empty the Trash yourself. Missing never asks for an administrator password: items that need one are shown as "needs admin" and skipped.
+
+Not in this version: uninstalling apps installed with Homebrew (use `brew uninstall`), steps that need an administrator, and Mole's installer and slim commands.
+
+If you also have Mole installed on its own, the Protected list, Optimize's protected tasks and the scanned project folders are the same files it uses, so a change shows up in both.
+
+The first time you uninstall an app, macOS may ask whether Missing can control **System Events** (to remove the app's login item) and, on macOS 13 and 14, **Finder** (to move its files to the Trash).
+
+Cleanup runs the open-source Mole as a separate program; see [Third-party software](#third-party-software).
+
 ## Everything else, one click away
 
 <div align="center"><img src="assets/menu.png" alt="Menu bar panel" width="560"></div>
@@ -280,5 +301,9 @@ Nothing leaves your Mac. The only network request is the update check against Gi
 ```
 
 Every release is signed with the same certificate (`signing/Missing.pem`, "Missing Code Signing"), so macOS keeps your permissions across updates, and the updater only installs builds signed with it. Versions up to 4.3.22 were signed with `signing/AudioTab.pem`; moving from those to 4.3.23 or later needs one manual download, and macOS asks for Missing's permissions again once.
+
+## Third-party software
+
+Missing includes [Mole](https://github.com/tw93/Mole) `V1.75.0` (commit `9c8d45c`), an open-source Mac cleaner licensed under the GNU General Public License v3.0. It is included unmodified and runs as a separate program; Missing's MIT licence does not cover it. Its files, licence and notes are in [`Vendor/mole/`](Vendor/mole/) in this repository (`LICENSE`, `VERSION`, `README.md`, `THIRD-PARTY.md`) and in `Missing.app/Contents/Resources/mole/` in the app. Its complete source, including the Go programs `analyze` and `status`, is at <https://github.com/tw93/Mole/tree/V1.75.0>. Missing is not affiliated with or endorsed by the Mole project.
 
 <sub>The images show Missing's real interface; window contents in the backgrounds are illustrations.</sub>

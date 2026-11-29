@@ -2,6 +2,15 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.4.0
+
+- New: Cleanup in Settings, a Mac cleaner with six sections: System status, Clean, Uninstall apps, Disk analysis, Project artifacts and Optimize
+- Everything you remove goes to the Trash; Missing never empties the Trash by itself
+- No administrator password is ever asked: items that need one are shown and skipped
+- Powered by the open-source Mole 1.75.0 (GPL-3.0), included unmodified and run as a separate program
+- The download grows from about 6 MB to about 14 MB
+- The first time you uninstall an app, macOS may ask whether Missing can control System Events and Finder
+
 ## 4.3.29
 
 - New: mark up photos right in the preview. Press the pencil button in its header to draw on the photo with a pen, highlighter, arrows, rectangles, ellipses and text, in seven colours and three thicknesses, with undo / redo

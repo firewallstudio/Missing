@@ -32,6 +32,9 @@ fi
 
 xattr -cr . 2>/dev/null || true
 
+# Mole'un Go programları (analyze, status): sabit sürüm, SHA-256 doğrulamalı, .cache/mole/ önbelleğinde
+MOLE_GO="$(tools/fetch-mole.sh)" || { echo "❌ Mole'un Go programları alınamadı ya da doğrulanamadı (yukarıdaki mesaja bak)."; exit 1; }
+
 # Command Line Tools 27.2'nin SDK'sındaki SwiftUI @State'i makro yaptı ama CLT makro eklentisini getirmiyor:
 # eklenti yoksa ve SDK elle seçilmediyse bir önceki SDK ile derle (Xcode'da bu sorun yok)
 DEV="$(xcode-select -p 2>/dev/null || true)"
@@ -96,6 +99,21 @@ cp "$BUILD/$EXE" "$APP/Contents/MacOS/$EXE"
 if [[ -d Resources ]]; then cp -R Resources/. "$APP/Contents/Resources/"; fi
 chmod +x "$APP/Contents/MacOS/$EXE"
 
+# Mole (GPL-3.0, değiştirilmeden; Missing onu ayrı bir program olarak çalıştırır): Vendor/mole + Go programları
+MOLE="$APP/Contents/Resources/mole"
+cp -R Vendor/mole "$MOLE"
+for p in analyze status; do
+  if [[ $UNIVERSAL == 1 ]]; then
+    lipo -create "$MOLE_GO/$p-darwin-arm64" "$MOLE_GO/$p-darwin-amd64" -output "$MOLE/bin/$p-go"
+  else
+    case "$(uname -m)" in arm64) MOLE_ARCH=arm64 ;; *) MOLE_ARCH=amd64 ;; esac
+    cp "$MOLE_GO/$p-darwin-$MOLE_ARCH" "$MOLE/bin/$p-go"
+  fi
+  chmod 755 "$MOLE/bin/$p-go"   # lipo çıktısında çalıştırma izni olmuyor
+done
+# Missing'in Mole köprüsü (check-paths.sh, no-admin/sudo kalkanı; çalıştırma izinleri korunur)
+cp -R Support/mole-bridge "$APP/Contents/Resources/mole-bridge"
+
 TILE="$APP/Contents/PlugIns/MissingDockTile.docktileplugin"
 mkdir -p "$TILE/Contents/MacOS"
 cp "$BUILD/tile" "$TILE/Contents/MacOS/MissingDockTile"
@@ -132,7 +150,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSAudioCaptureUsageDescription</key><string>Ekolayzır sistemin sesini işleyip hoparlöre geri verir; hiçbir şey kaydedilmez · The equalizer processes system audio and plays it back to your speakers; nothing is recorded</string>
-  <key>NSAppleEventsUsageDescription</key><string>Finder'da açık klasörün içinde dosya aramak için · To search inside the folder open in Finder</string>
+  <key>NSAppleEventsUsageDescription</key><string>Finder'da açık klasörde arama; Temizlik'te kaldırılan uygulamanın giriş öğesini System Events ile silme, kalıntıları Finder ile Çöp Sepeti'ne taşıma için · To search inside the folder open in Finder, and when Cleanup uninstalls an app, to remove its login item through System Events and move leftovers to the Trash through Finder</string>
   <key>NSLocalNetworkUsageDescription</key><string>Dosyalar'daki Ağ sayfası yerel ağdaki paylaşım yapan bilgisayarları bulur · The Network page in Files finds computers sharing files on your local network</string>
   <key>NSBonjourServices</key><array><string>_smb._tcp</string><string>_afpovertcp._tcp</string></array>
   <key>NSHighResolutionCapable</key><true/>
@@ -154,9 +172,11 @@ xattr -cr "$APP"
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
   echo "▶ İmzalanıyor (sertifika)..."
   codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$TILE"
+  for p in analyze status; do codesign --force --sign "$SIGN_IDENTITY" --identifier "$ID.mole.$p" --timestamp=none "$MOLE/bin/$p-go"; done
   codesign --force --sign "$SIGN_IDENTITY" --identifier "$ID" --timestamp=none "$APP"
 else
   codesign --force --sign - "$TILE"
+  for p in analyze status; do codesign --force --sign - --identifier "$ID.mole.$p" "$MOLE/bin/$p-go"; done
   codesign --force --sign - --identifier "$ID" "$APP"
 fi
 codesign --verify --strict "$APP" && echo "✔ İmza tamam"
