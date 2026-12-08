@@ -2,6 +2,10 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.5.3
+
+- The Have you tried this too? card on the About page now shows Missing Sound's own logo
+
 ## 4.5.2
 
 - The About page now suggests Missing Sound, the maker's other app, with a Download button that opens it on GitHub

@@ -16,6 +16,10 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.5.3", items: [
+            ("Hakkında sayfasındaki Bunu da denedin mi? kartı artık Missing Sound'un kendi logosunu gösterir",
+             "The Have you tried this too? card on the About page now shows Missing Sound's own logo"),
+        ]),
         ChangelogEntry(version: "4.5.2", items: [
             ("Hakkında sayfası artık aynı yapımcının öbür uygulaması Missing Sound'u önerir; İndir düğmesi onu GitHub'da açar",
              "The About page now suggests Missing Sound, the maker's other app, with a Download button that opens it on GitHub"),

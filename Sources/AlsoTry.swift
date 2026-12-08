@@ -13,8 +13,8 @@ struct AlsoTryApp: Identifiable {
     let url: URL
     /// Bu Mac'te çalışır mı (işlemci, macOS sürümü)
     let isSupported: () -> Bool
-    /// Simge (SwiftUI ile çizilir, görsel dosyası yok)
-    let icon: () -> AnyView
+    /// Resources'taki simge (ör. MissingSound.png / @2x), NSImage(named:) ile yüklenir
+    let iconName: String
 }
 
 enum AlsoTry {
@@ -28,7 +28,7 @@ enum AlsoTry {
             tip: "Bir sesi klonlar, uzun metinleri Mac'inde seslendirir.",
             url: URL(string: "https://github.com/firewallstudio/missing-sound")!,
             isSupported: { isAppleSilicon && ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0)) },
-            icon: { AnyView(MissingSoundIcon()) }
+            iconName: "MissingSound"
         ),
     ]
 
@@ -60,9 +60,24 @@ struct AlsoTrySection: View {
         }
     }
 
+    /// Uygulamanın simgesi; dosya yoksa boşluk kalmasın diye sade bir dalga simgesi
+    @ViewBuilder private func icon(_ app: AlsoTryApp) -> some View {
+        if let image = NSImage(named: app.iconName) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 36, height: 36)
+        } else {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.white.opacity(0.12))
+                .frame(width: 36, height: 36)
+                .overlay(Image(systemName: "waveform").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white.opacity(0.8)))
+        }
+    }
+
     private func row(_ app: AlsoTryApp) -> some View {
         HStack(spacing: 12) {
-            app.icon().frame(width: 36, height: 36)
+            icon(app)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name).font(.system(size: 13, weight: .semibold))
                 Text(L(app.tip))
@@ -84,32 +99,5 @@ struct AlsoTrySection: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
         )
-    }
-}
-
-/// Missing Sound simgesi: 1024'lük ızgarada mavi yuvarlak kare, içinde beyaz dikdörtgen ve üstünde yarı saydam hap
-struct MissingSoundIcon: View {
-    var body: some View {
-        GeometryReader { geo in
-            let side = min(geo.size.width, geo.size.height)
-            let k = side / 1024
-            let base = Color(.sRGB, red: 0.20, green: 0.42, blue: 0.96, opacity: 1)
-            let top = Color(.sRGB, red: 0.32, green: 0.54, blue: 1.0, opacity: 1)
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: side * 0.225, style: .continuous)
-                    .fill(LinearGradient(colors: [top, base], startPoint: .top, endPoint: .bottom))
-                    .frame(width: side, height: side)
-                RoundedRectangle(cornerRadius: 36 * k, style: .continuous)
-                    .fill(Color.white.opacity(0.6))
-                    .frame(width: 380 * k, height: 72 * k)
-                    .offset(x: 322 * k, y: 272 * k)
-                RoundedRectangle(cornerRadius: 72 * k, style: .continuous)
-                    .fill(Color.white)
-                    .frame(width: 500 * k, height: 380 * k)
-                    .offset(x: 262 * k, y: 372 * k)
-            }
-            .frame(width: side, height: side, alignment: .topLeading)
-        }
-        .aspectRatio(1, contentMode: .fit)
     }
 }
