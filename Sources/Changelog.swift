@@ -16,6 +16,10 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.5.2", items: [
+            ("Hakkında sayfası artık aynı yapımcının öbür uygulaması Missing Sound'u önerir; İndir düğmesi onu GitHub'da açar",
+             "The About page now suggests Missing Sound, the maker's other app, with a Download button that opens it on GitHub"),
+        ]),
         ChangelogEntry(version: "4.5.1", items: [
             ("\"Bu Mac\" etiketi artık hep Mac'in bağlı olduğu girişte kalır; geçişlerle yer değiştirmez. Yanlışsa ⋯ menüsündeki Bu Mac bu girişte ile düzelt",
              "The \"This Mac\" tag now always stays on the input the Mac is plugged into and no longer moves when you switch; if it's wrong, fix it with This Mac is on this input in the ⋯ menu"),

@@ -600,6 +600,11 @@ private let englishStrings: [String: String] = [
     "Özellik öner": "Suggest a feature",
     "Önerilere bak": "Browse ideas",
     "GitHub'da açılır; bir GitHub hesabı gerekir.": "Opens on GitHub; you'll need a GitHub account.",
+    // Bunu da denedin mi? (Hakkında)
+    "Bunu da denedin mi?": "Have you tried this too?",
+    "Bir sesi klonlar, uzun metinleri Mac'inde seslendirir.": "Clones a voice and reads long texts aloud, right on your Mac.",
+    "İndir": "Download",
+    "GitHub'da açılır": "Opens on GitHub",
     "Tek tuşla sıradaki ses çıkışına geç": "Jump to the next sound output with one key",
     "⌘Tab · ⌥Tab · önizlemeler · tarayıcı profilleri": "⌘Tab · ⌥Tab · previews · browser profiles",
     "Ses kısayolu · uygulamaya göre ses cihazı": "Sound shortcut · sound device per app",

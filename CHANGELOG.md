@@ -2,6 +2,10 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.5.2
+
+- The About page now suggests Missing Sound, the maker's other app, with a Download button that opens it on GitHub
+
 ## 4.5.1
 
 - The "This Mac" tag now always stays on the input the Mac is plugged into and no longer moves when you switch; if it's wrong, fix it with This Mac is on this input in the ⋯ menu

@@ -595,6 +595,7 @@ struct AboutPage: View {
                 Button(L("GitHub'da aç")) { NSWorkspace.shared.open(URL(string: "https://github.com/\(UpdateConfig.repo)")!) }
                 Text("Firewall Studio").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.45))
             }
+            AlsoTrySection(apps: AlsoTry.visibleApps)
         }
     }
 
