@@ -249,6 +249,19 @@ struct MonitorEnvironment {
         send(displays[i], vcp: 0x10, percent: value, max: displays[i].brightnessMax)
     }
 
+    /// Ses kaydırıcısı görünsün mü (Ayarlar ve panel aynı kuralı kullanır). Profilde seçim yoksa ya da "otomatik"se:
+    /// monitör sesi bir kez okunabildiyse (ya da henüz okunmadıysa). Bazı monitörler okumayı yanıtlamaz ama yazmayı
+    /// uygular: kullanıcı "Hep göster" diyebilir.
+    func showsVolume(_ d: Display) -> Bool {
+        guard d.ddc else { return false }
+        let cur = displays.first { $0.id == d.id } ?? d
+        switch inputs.profile(for: d.key)?.volume ?? .auto {
+        case .auto: return cur.volumeSupported
+        case .show: return true
+        case .hide: return false
+        }
+    }
+
     func setVolume(_ value: Double, for id: CGDirectDisplayID) {
         guard let i = displays.firstIndex(where: { $0.id == id }) else { return }
         displays[i].volume = value

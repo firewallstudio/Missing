@@ -7,6 +7,14 @@ import Cocoa
 // düğmesinin adından anlaşılır. Sonuç pencere başına saklanır; ⌘Tab anında sadece okunur,
 // bulunamayanlar arka planda aranır. Tarayıcıda tek profil varsa rozet gösterilmez.
 
+enum BrowserProfileSettings {
+    /// ⌘Tab kartlarında tarayıcı profili rozeti (kapalıyken profil hiç aranmaz)
+    static var enabled: Bool {
+        get { UserDefaults.standard.object(forKey: "browserProfiles.enabled") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "browserProfiles.enabled") }
+    }
+}
+
 final class BrowserProfiles: @unchecked Sendable {
     static let shared = BrowserProfiles()
 
@@ -46,6 +54,7 @@ final class BrowserProfiles: @unchecked Sendable {
 
     /// ⌘Tab anında: bilinen profil (yoksa nil). Ayarlar'da özel ad verildiyse o yazar.
     func cached(_ item: Item) -> Profile? {
+        guard BrowserProfileSettings.enabled else { return nil }
         lock.lock(); defer { lock.unlock() }
         guard var p = byWindow[item.wid] else { return nil }
         p.name = Self.label(for: p)
@@ -86,6 +95,7 @@ final class BrowserProfiles: @unchecked Sendable {
 
     /// Bilinmeyen tarayıcı pencerelerinin profilini arka planda bul; bulununca done çağrılır (ana iş parçacığında)
     func resolve(_ items: [Item], done: @escaping () -> Void) {
+        guard BrowserProfileSettings.enabled else { return }
         let todo: [Item] = {
             lock.lock(); defer { lock.unlock() }
             return items.filter { $0.wid != 0 && $0.window != nil && Self.supports($0.app) && byWindow[$0.wid] == nil && !tried.contains($0.wid) }

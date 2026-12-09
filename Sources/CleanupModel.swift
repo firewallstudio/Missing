@@ -15,6 +15,14 @@ import SwiftUI
 //   taşıma, kaldırma ve iyileştirme iptal edilmez; dönünce durumları görünür.
 // - Aynı anda tek köprü işlemi: biri sürerken diğer bölümlerin düğmeleri kapalı.
 
+/// Temizlik özelliği açık mı (kapalıyken sayfası ve menü kutucuğu yok, hiçbir parçası çalışmaz)
+enum CleanupSettings {
+    static var enabled: Bool {
+        get { UserDefaults.standard.object(forKey: "cleanup.enabled") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "cleanup.enabled") }
+    }
+}
+
 /// Köprünün arayüzün kullandığı kısmı (MoleService bunu karşılar)
 protocol CleanupBackend: AnyObject {
     var isAvailable: Bool { get }
@@ -85,6 +93,8 @@ struct CleanupEnvironment {
     /// Pencere ekranda görünüyor mu (tamamen örtülü değil)
     var windowIsVisible: (NSWindow) -> Bool = { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) }
     var now: () -> Date = { Date() }
+    /// Bellek bölümü: ölçüm ve uygulama kapatma
+    var memory = CleanupMemoryEnvironment()
 
     static func openPanel(prompt: String, allowFiles: Bool, start: URL?) -> URL? {
         let p = NSOpenPanel()
@@ -109,12 +119,13 @@ struct CleanupEnvironment {
 // MARK: Bölümler
 
 enum CleanupSection: String, CaseIterable, Identifiable {
-    case status, clean, uninstall, analyze, purge, optimize
+    case status, memory, clean, uninstall, analyze, purge, optimize
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .status: return L("Sistem durumu")
+        case .memory: return L("Bellek")
         case .clean: return L("Temizle")
         case .uninstall: return L("Uygulama kaldır")
         case .analyze: return L("Disk analizi")
@@ -127,6 +138,7 @@ enum CleanupSection: String, CaseIterable, Identifiable {
     var shortTitle: String {
         switch self {
         case .status: return L("Durum")
+        case .memory: return L("Bellek")
         case .clean: return L("Temizle")
         case .uninstall: return L("Kaldır")
         case .analyze: return L("Disk")
@@ -138,6 +150,7 @@ enum CleanupSection: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .status: return "gauge.medium"
+        case .memory: return "memorychip"
         case .clean: return "sparkles"
         case .uninstall: return "xmark.app"
         case .analyze: return "chart.pie"
@@ -189,6 +202,7 @@ final class CleanupController: ObservableObject {
     private var appObservers: [NSObjectProtocol] = []
 
     let status: CleanupStatusModel
+    let memory: CleanupMemoryModel
     let clean: CleanupCleanModel
     let uninstall: CleanupUninstallModel
     let analyze: CleanupAnalyzeModel
@@ -199,6 +213,7 @@ final class CleanupController: ObservableObject {
         self.backend = backend
         self.env = env ?? CleanupEnvironment()
         status = CleanupStatusModel(backend: backend)
+        memory = CleanupMemoryModel(backend: backend)
         clean = CleanupCleanModel(backend: backend)
         uninstall = CleanupUninstallModel(backend: backend)
         analyze = CleanupAnalyzeModel(backend: backend)
@@ -214,7 +229,7 @@ final class CleanupController: ObservableObject {
         })
     }
 
-    private var models: [CleanupSectionModel] { [status, clean, uninstall, analyze, purge, optimize] }
+    private var models: [CleanupSectionModel] { [status, memory, clean, uninstall, analyze, purge, optimize] }
 
     var isReady: Bool { if case .ready = availability { return true } else { return false } }
     var version: String? { if case .ready(let v) = availability { return v } else { return nil } }
@@ -267,14 +282,19 @@ final class CleanupController: ObservableObject {
     }
 
     /// Sistem durumu akışı şimdi çalışmalı mı
-    var shouldStream: Bool {
-        guard isReady, tabVisible, section == .status, windowOpen, !appHidden else { return false }
+    var shouldStream: Bool { isOnScreen(.status) }
+    /// Bellek ölçümü şimdi çalışmalı mı (Mole işlem kilidinden bağımsız)
+    var shouldSampleMemory: Bool { isOnScreen(.memory) }
+
+    private func isOnScreen(_ s: CleanupSection) -> Bool {
+        guard isReady, tabVisible, section == s, windowOpen, !appHidden else { return false }
         if let window { return env.windowIsVisible(window) }
         return true
     }
 
     func updateStream() {
         if shouldStream { status.start() } else { status.stop() }
+        if shouldSampleMemory { memory.start() } else { memory.stop() }
     }
 
     private func sectionChanged(from old: CleanupSection) {
@@ -285,7 +305,7 @@ final class CleanupController: ObservableObject {
     private func showCurrentSection() {
         guard tabVisible, isReady else { return }
         switch section {
-        case .status: break
+        case .status, .memory: break
         case .clean: break
         case .uninstall: uninstall.onShow()
         case .analyze: analyze.onShow()

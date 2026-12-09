@@ -2,33 +2,33 @@ import Foundation
 import CoreAudio
 import AudioToolbox
 import os
+import Combine
 
 // MARK: - Basit ekolayzır (eqMac'siz)
 //
 // macOS 14.2+ "process tap": sistemin bütün sesi (Missing'inki hariç) yakalanır ve asıl çıkışta susturulur;
 // ses 10 bantlı ekolayzırdan ve ön kazançtan geçip aynı çıkış cihazına çalınır. Sürücü kurulmaz.
-// Kapalıyken hiçbir şey yapılmaz, izin de istenmez. Çıkış cihazı değişince kendini yeniden kurar.
+// Kapalıyken hiçbir şey yapılmaz, izin de istenmez. Çıkış cihazı değişince o cihazın ayarını yükler ve
+// ona göre kendini yeniden kurar, ayarlar ya da kapanır.
 
 enum EQSettings {
-    private static let d = UserDefaults.standard
     static let frequencies: [Double] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
 
+    // Hepsi şu anki çıkış cihazının ayarıdır (EQProfiles.swift)
+    /// Bu cihaz için açık mı
     static var enabled: Bool {
-        get { d.bool(forKey: "eq.enabled") }
-        set { d.set(newValue, forKey: "eq.enabled") }
+        get { EQProfileStore.shared.current.eqOn }
+        set { EQProfileStore.shared.current.eqOn = newValue }
     }
     /// Ön kazanç (dB, -12…+12)
     static var preamp: Double {
-        get { d.object(forKey: "eq.preamp") as? Double ?? 0 }
-        set { d.set(newValue, forKey: "eq.preamp") }
+        get { EQProfileStore.shared.current.preamp }
+        set { EQProfileStore.shared.current.preamp = newValue }
     }
     /// Bant kazançları (dB, -12…+12)
     static var gains: [Double] {
-        get {
-            let g = d.array(forKey: "eq.gains") as? [Double] ?? []
-            return g.count == frequencies.count ? g : Array(repeating: 0, count: frequencies.count)
-        }
-        set { d.set(newValue, forKey: "eq.gains") }
+        get { EQProfileStore.shared.current.gains }
+        set { EQProfileStore.shared.current.gains = newValue }
     }
 
     static let presets: [(name: String, gains: [Double])] = [
@@ -47,16 +47,15 @@ enum EQSettings {
 // ses yüksekliği her ses bloğunda bir kez hesaplanır, örnek başına iş birkaç çarpmadır.
 
 enum LevelerSettings {
-    private static let d = UserDefaults.standard
-
+    /// Bu cihaz için açık mı (şu anki çıkış cihazının ayarı)
     static var enabled: Bool {
-        get { d.bool(forKey: "leveler.enabled") }
-        set { d.set(newValue, forKey: "leveler.enabled") }
+        get { EQProfileStore.shared.current.levelerOn }
+        set { EQProfileStore.shared.current.levelerOn = newValue }
     }
     /// Hedef seviye (%0…100)
     static var level: Double {
-        get { d.object(forKey: "leveler.level") as? Double ?? 60 }
-        set { d.set(min(100, max(0, newValue)), forKey: "leveler.level") }
+        get { EQProfileStore.shared.current.level }
+        set { EQProfileStore.shared.current.level = min(100, max(0, newValue)) }
     }
     /// %0 → -40 dB, %100 → -10 dB (K ağırlıklı ortalama; yaklaşık LUFS)
     static func targetDB(_ level: Double) -> Double { -40 + 0.3 * min(100, max(0, level)) }
@@ -178,8 +177,8 @@ final class EQState: @unchecked Sendable {
         let gains = EQSettings.gains
         let f = zip(EQSettings.frequencies, gains).map { Biquad.peaking(freq: $0.0, gainDB: $0.1, q: 1.2, sampleRate: sampleRate) }
         // Ekolayzır kapalıyken (yalnız dengeleyici açık) ses süzgeçlerden geçmez
-        let flat = !EQSettings.enabled || (gains.allSatisfy { abs($0) < 0.05 } && abs(EQSettings.preamp) < 0.05)
-        return (f, pow(10, EQSettings.preamp / 20), flat, LevelerSettings.enabled, LevelerSettings.targetDB(LevelerSettings.level))
+        let flat = !EQFeature.equalizerActive || (gains.allSatisfy { abs($0) < 0.05 } && abs(EQSettings.preamp) < 0.05)
+        return (f, pow(10, EQSettings.preamp / 20), flat, EQFeature.levelerActive, LevelerSettings.targetDB(LevelerSettings.level))
     }
 
     /// Ses iş parçacığında: bekleyen katsayıları kilit beklemeden al
@@ -279,10 +278,26 @@ final class EQState: @unchecked Sendable {
     private let state = EQState()
     private var sampleRate: Double = 48_000
     private var listening = false
+    /// Ses yolunun kurulduğu çıkış cihazı
+    private var builtOutput: AudioObjectID = 0
+    /// Ayarı yüklü olan cihaz (EQProfileStore.currentKey)
+    private var profileKey: String?
+    private var reconcileQueued = false
+    private var bag = Set<AnyCancellable>()
+
+    /// Çıkış cihazı değişip o cihazın ayarı yüklendi: açık ekranlar yenilensin
+    var onProfileChanged: () -> Void = {}
+
+    /// Açılışta bir kez: çıkış cihazını izlemeye başla, bu cihazın ayarı açıksa sesi işle
+    func activate() {
+        profileKey = EQProfileStore.shared.currentKey
+        listenForOutputChanges()
+        if EQFeature.anyActive { apply() }
+    }
 
     /// Ayarlara göre aç / kapat
     func apply() {
-        guard EQSettings.enabled || LevelerSettings.enabled else { stop(); return }
+        guard EQFeature.anyActive else { stop(); lastError = nil; return }
         // Ses yolu zaten kuruluysa yeniden kurma (ses kesilmesin): ekolayzır / dengeleyici açılıp kapanınca
         // yalnız ayarlar değişir
         if running { settingsChanged() } else { start() }
@@ -294,7 +309,7 @@ final class EQState: @unchecked Sendable {
     }
 
     func start() {
-        guard Self.available, EQSettings.enabled || LevelerSettings.enabled else { return }
+        guard Self.available, EQFeature.anyActive else { return }
         stop()
         guard #available(macOS 14.2, *) else { return }
         do {
@@ -325,6 +340,7 @@ final class EQState: @unchecked Sendable {
     private func build() throws {
         let output = try Self.defaultOutputDevice()
         let outputUID = try Self.uid(of: output)
+        builtOutput = output
 
         // 1) Sistemin sesini yakala (Missing hariç), asıl çıkışta sustur
         var excluded: [AudioObjectID] = []
@@ -388,6 +404,7 @@ final class EQState: @unchecked Sendable {
         aggregateID = 0
         if tapID != 0, #available(macOS 14.2, *) { AudioHardwareDestroyProcessTap(tapID) }
         tapID = 0
+        builtOutput = 0
     }
 
     /// Ses iş parçacığı: hiçbir bellek ayırmaz, kilit beklemez
@@ -459,19 +476,51 @@ final class EQState: @unchecked Sendable {
         return nil
     }
 
-    // MARK: Çıkış cihazı değişince yeniden kur
+    // MARK: Çıkış cihazı değişince o cihazın ayarı
 
     private func listenForOutputChanges() {
         guard !listening else { return }
         listening = true
+        // Varsayılan çıkış değişti (eqMac öne geçtiğinde de): ses yolu yeni çıkışa kurulmalı
         var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
                                               mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, DispatchQueue.main) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.scheduleReconcile() }
+        }
+        // Sesin gerçekten gittiği cihaz değişti (eqMac aradayken de doğru cihaz): ayarı o cihazınki olur
+        DeviceStore.shared.$current
+            .map { $0?.uid }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleReconcile() } }
+            .store(in: &bag)
+    }
+
+    /// Aynı değişiklik için gelen birkaç bildirimi tek işe indir
+    private func scheduleReconcile() {
+        guard !reconcileQueued else { return }
+        reconcileQueued = true
+        DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, EQSettings.enabled || LevelerSettings.enabled else { return }
-                self.start()
+                self?.reconcileQueued = false
+                self?.reconcile()
             }
         }
+    }
+
+    /// Şu anki cihazın ayarına uy: aç, kapat, yeniden kur ya da yalnız katsayıları değiştir
+    private func reconcile() {
+        let key = EQProfileStore.shared.currentKey
+        let switched = key != profileKey
+        profileKey = key
+        if EQFeature.anyActive {
+            let output = try? Self.defaultOutputDevice()
+            if running, output != nil, output == builtOutput { settingsChanged() } else { start() }
+        } else if running || lastError != nil {
+            stop()
+            lastError = nil
+        }
+        if switched { onProfileChanged() }
     }
 
     // MARK: Yardımcılar

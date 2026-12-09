@@ -2508,7 +2508,7 @@ private struct FilesCopyCard: View {
                 }
                 Spacer(minLength: 4)
                 if let r = job.remaining { Text(Self.time(r)).monospacedDigit() }
-                else if !job.measuring { Text("%\(Int(job.fraction * 100))").monospacedDigit() }
+                else if !job.measuring { Text(LPercent(Int(job.fraction * 100))).monospacedDigit() }
             }
             .font(.system(size: 10.5))
             .foregroundStyle(p.fg.opacity(0.6))

@@ -59,6 +59,7 @@ struct KeyCap: View {
     var body: some View {
         Text(key)
             .font(.system(size: size, weight: .semibold, design: .rounded))
+            .lineLimit(1).fixedSize()
             .padding(.horizontal, size * 0.55)
             .frame(minWidth: size * 2, minHeight: size * 1.9)
             .background(

@@ -16,6 +16,28 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.6.0", items: [
+            ("Harici monitörler: hiç kullanmadığın girişleri kaldır, monitörün bildirmediği bir girişi ekle (örneğin USB-C)",
+             "External displays: remove inputs you never use and add an input the display didn't report (for example USB-C)"),
+            ("Menü çubuğu panelinde her harici monitör için ses kaydırıcısı; her monitörde Otomatik, Hep göster ya da Gösterme seçilir",
+             "A volume slider for each external display in the menu bar panel; per display choose Automatic, Always show or Don't show"),
+            ("Ekolayzır ve ses dengeleyici ayarlarını her çıkış cihazı için ayrı hatırlar, başka bir cihazın ayarını kopyalayabilir",
+             "The equalizer and the volume leveler remember their settings for each output device, and can copy the setting from another device"),
+            ("Temizlik › Bellek en çok bellek kullanan uygulamaları canlı gösterir ve onlardan çıkabilir; kapanmayan uygulama için Zorla kapat…",
+             "Cleanup › Memory shows live which apps use the most memory and can quit them, with Force Quit… if an app doesn't close"),
+            ("Menü çubuğu paneli Ayarlar › Menü Çubuğu'ndan özelleştirilir: bölümleri aç, kapat ve sırala, hızlı kutucukları ve sıralarını seç, bütün ses cihazlarını ya da sadece seçtiklerini göster",
+             "The menu bar panel is customizable in Settings › Menu Bar: turn sections on or off and reorder them, pick the quick tiles and their order, show all sound devices or only the ones you select"),
+            ("Hızlı kutucuklarda sadece adları yazar, açıklama yok",
+             "Quick tiles show only their name, without a description"),
+            ("Her özelliğin Ayarlar › Özellikler'de kendi düğmesi var; kapattığın özellik Ayarlar'da, menü panelinde ve Kısayollar sayfasında hiçbir şey bırakmaz",
+             "Every feature has its own switch in Settings › Features; a feature you turn off leaves nothing behind in Settings, the menu bar panel or the Shortcuts page"),
+            ("Ayarlar'da yeni bölümler: Hızlı Özellikler kalktı, ekolayzır ve ses dengeleyici Ses'te, yeni Finder ve Dock sayfası; arama kutusu özellikleri ve ayarları bulur",
+             "New Settings categories: Quick Features is gone, the equalizer and the leveler are under Sound, and there's a new Finder & Dock page; a search field finds features and settings"),
+            ("Kısayollar sayfası açık özelliklerin bütün kısayollarını canlandırmalarla listeler",
+             "The Shortcuts page lists every shortcut of the features you have on, with animations"),
+            ("README baştan yazıldı, yeni canlandırmalarla",
+             "The README is rewritten from scratch, with new animations"),
+        ]),
         ChangelogEntry(version: "4.5.3", items: [
             ("Hakkında sayfasındaki Bunu da denedin mi? kartı artık Missing Sound'un kendi logosunu gösterir",
              "The Have you tried this too? card on the About page now shows Missing Sound's own logo"),

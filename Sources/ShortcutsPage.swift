@@ -2,18 +2,20 @@ import SwiftUI
 
 // MARK: - Kısayollar sayfası (Ayarlar › Kısayollar)
 //
-// Üstte küçük bir "ekran": seçili kısayolun ne yaptığı döngüyle canlandırılır.
-// Altta tüm kısayollar; birine tıklayınca sahne onu oynatır.
+// Bütün kısayollar, özelliğe göre gruplu (liste: ShortcutsCatalog.swift, satırlar: ShortcutRows.swift).
+// Öne çıkan kısayollara tıklayınca altında tam sahne açılır ve döngüyle oynar; açık olan tek sahnedir.
+// Diğer satırlar fare üstüne gelince canlanır.
 
 enum ShortcutDemo: String, CaseIterable, Identifiable {
     case switcher, preview, audio, shot, area, record, scroll, tile, search, awake
+    case panelClose, snap, filesTabs, filesPreview, markup, videoCut
     var id: String { rawValue }
 
     var keys: [String] {
         switch self {
         case .switcher: return ["⌘", "Tab"]
         case .preview: return ["⌥", "Tab"]
-        case .audio: return ["⌘", "⇧"]
+        case .audio: return ShortcutKeys.audio
         case .shot: return ["⌘", "⇧", "3"]
         case .area: return ["⌘", "⇧", "4"]
         case .record: return ["⌘", "⇧", "5"]
@@ -21,6 +23,12 @@ enum ShortcutDemo: String, CaseIterable, Identifiable {
         case .tile: return ["⌘", "<"]
         case .search: return ["⌘", "Space"]
         case .awake: return ["⌘", "⇧", "<"]
+        case .panelClose: return ["W"]
+        case .snap: return ["sf:hand.draw"]
+        case .filesTabs: return ["⌘", ShortcutKeys.grave]
+        case .filesPreview: return ["Space"]
+        case .markup: return ["sf:pencil.tip.crop.circle"]
+        case .videoCut: return ["S", "/", "⌘", "B"]
         }
     }
 
@@ -36,6 +44,12 @@ enum ShortcutDemo: String, CaseIterable, Identifiable {
         case .tile: return L("Ekranı böl")
         case .search: return L("Dosya ara (Finder'da)")
         case .awake: return L("Uyanık tut")
+        case .panelClose: return L("Pencereyi kapat")
+        case .snap: return L("Sürükleyip yerleştir")
+        case .filesTabs: return L("Sekme değiştir")
+        case .filesPreview: return L("Önizle")
+        case .markup: return L("İşaretle")
+        case .videoCut: return L("Videoyu böl")
         }
     }
 
@@ -43,7 +57,10 @@ enum ShortcutDemo: String, CaseIterable, Identifiable {
         switch self {
         case .switcher: return L("⌘ basılıyken Tab ile kartlar arasında gez, ⌘'yi bırakınca o pencereye geç.")
         case .preview: return L("Aynısı, pencerelerin canlı önizlemeleriyle.")
-        case .audio: return L("⌘ basılıyken ⇧'ye dokun: sıradaki ses cihazına geçer.")
+        case .audio:
+            return DeviceStore.shared.hotkeyChoice == .cmdCaps
+                ? L("⌘ basılıyken ⇪'e bas: sıradaki ses cihazına geçer.")
+                : L("⌘ basılıyken ⇧'ye dokun: sıradaki ses cihazına geçer.")
         case .shot: return L("Farenin olduğu monitörün görüntüsünü alır.")
         case .area: return L("Bir alan seç; Space ile pencere seçimine geç.")
         case .record: return L("Çekim paleti açılır; kayıt sırasında tekrar basınca durur.")
@@ -51,6 +68,12 @@ enum ShortcutDemo: String, CaseIterable, Identifiable {
         case .tile: return L("Kaça bölüneceğini seç, pencereler bölmelere yerleşir.")
         case .search: return L("Finder öndeyken: o klasörün içinde dosya adına göre anında arar.")
         case .awake: return L("Ekran kapanmaz, Mac uyumaz; tekrar basınca kapanır.")
+        case .panelClose: return L("⌘Tab paneli açıkken W seçili pencereyi kapatır; M küçültür, H gizler, Q uygulamadan çıkar.")
+        case .snap: return L("Pencereyi başlığından tutup ekranın üstüne sürükle, bir düzenin bölmesine bırak.")
+        case .filesTabs: return L("Dosyalar'da ⌘ basılıyken her basışta sonraki sekme seçilir, ⌘'yi bırakınca ona geçilir.")
+        case .filesPreview: return L("Dosyalar'da Space seçili dosyayı önizler; oklarla sonraki dosyaya geçilir.")
+        case .markup: return L("Önizlemede kalem düğmesiyle resmin üstüne çiz, ok ve şekil ekle; ↩ kaydeder.")
+        case .videoCut: return L("Video düzenleyicide S oynatma çizgisinden böler; I ve O giriş çıkış noktası koyar.")
         }
     }
 
@@ -67,70 +90,108 @@ enum ShortcutDemo: String, CaseIterable, Identifiable {
         case .tile: return TileSettings.enabled
         case .search: return FileSearchSettings.enabled
         case .awake: return KeepAwakeSettings.enabled && KeepAwakeSettings.key
+        case .panelClose: return Profile.allCases.contains(where: \.enabled)
+        case .snap: return SnapBarSettings.enabled
+        case .filesTabs: return FilesSettings.enabled && FilesSettings.tabSwitcherEnabled
+        case .filesPreview, .markup, .videoCut: return FilesSettings.enabled
         }
     }
 }
 
 struct ShortcutsPage: View {
+    /// Kullanıcının açtığı sahne; hiç seçmediyse ilk öne çıkan kısayolunki açık
     @State private var chosen: ShortcutDemo?
-    /// Sadece açık özelliklerin kısayolları
-    private var shown: [ShortcutDemo] { ShortcutDemo.allCases.filter(\.enabled) }
-    private var selected: ShortcutDemo { chosen.flatMap { shown.contains($0) ? $0 : nil } ?? shown.first ?? .switcher }
+    @State private var touched = false
+    /// Sayfanın genişliği (Ayarlar'ın içerik alanı ~537 pt)
+    @State private var width: CGFloat = 537
+    static let gap: CGFloat = 6
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            DemoStage(demo: selected)
+        let groups = ShortcutCatalog.groups()
+        let first = groups.lazy.flatMap(\.entries).compactMap(\.demo).first
+        let open = touched ? chosen : first
+        VStack(alignment: .leading, spacing: 20) {
+            ForEach(groups) { g in group(g, open: open) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GeometryReader { g in Color.clear.preference(key: ShortcutsWidthKey.self, value: g.size.width) })
+        .onPreferenceChange(ShortcutsWidthKey.self) { w in if w > 0, abs(w - width) > 0.5 { width = w } }
+    }
+
+    /// Satırları dizer: iki sütuna sığmayan satır bütün genişliği alır (başlık hiç kesilmez).
+    /// Sığanlar ikişer ikişer; araya geniş satır girerse yalnız kalan dar satır sonrakini bekler.
+    static func lines(_ entries: [ShortcutEntry], width: CGFloat) -> [[ShortcutEntry]] {
+        let col = (width - gap) / 2
+        var out: [[ShortcutEntry]] = []
+        var pending: ShortcutEntry?
+        for e in entries {
+            if ShortcutRowMetrics.idealWidth(e) > col {
+                out.append([e])
+            } else if let p = pending {
+                out.append([p, e])
+                pending = nil
+            } else {
+                pending = e
+            }
+        }
+        if let p = pending { out.append([p]) }
+        return out
+    }
+
+    private func group(_ g: ShortcutGroup, open: ShortcutDemo?) -> some View {
+        let col = (width - Self.gap) / 2
+        let pairs = Self.lines(g.entries, width: width)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                Image(systemName: g.icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(Brand.red)
+                Text(g.title).font(.system(size: 13, weight: .semibold))
+                Rectangle().fill(.white.opacity(0.08)).frame(height: 1)
+            }
+            .padding(.bottom, 2)
+            ForEach(Array(pairs.enumerated()), id: \.offset) { _, pair in
+                HStack(spacing: 6) {
+                    ForEach(pair) { e in
+                        ShortcutRow(entry: e, open: e.demo != nil && e.demo == open,
+                                    onTap: e.demo.map { d in { toggle(d, open: open) } })
+                            .frame(maxWidth: .infinity)
+                    }
+                    if pair.count == 1, ShortcutRowMetrics.idealWidth(pair[0]) <= col {
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                    }
+                }
+                if let d = open, pair.contains(where: { $0.demo == d }) {
+                    stage(d)
+                }
+            }
+        }
+    }
+
+    private func toggle(_ d: ShortcutDemo, open: ShortcutDemo?) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            touched = true
+            chosen = open == d ? nil : d
+        }
+    }
+
+    private func stage(_ d: ShortcutDemo) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DemoStage(demo: d)
                 .frame(maxWidth: .infinity)
-                .id(selected)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(selected.title).font(.system(size: 15, weight: .semibold))
-                Text(selected.detail).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
-            }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                ForEach(shown) { d in tile(d) }
-            }
-            if Profile.allCases.contains(where: \.enabled) { panelKeys }
+                .id(d)
+            Text(d.detail)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.white.opacity(0.6))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .center)
         }
+        .padding(.vertical, 6)
+        .transition(.opacity)
     }
+}
 
-    private func tile(_ d: ShortcutDemo) -> some View {
-        let on = d == selected
-        return Button { withAnimation(.easeOut(duration: 0.2)) { chosen = d } } label: {
-            HStack(spacing: 10) {
-                KeyCombo(keys: d.keys, size: 10.5)
-                Text(d.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(on ? Brand.red.opacity(0.22) : Color.white.opacity(0.05)))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(on ? Brand.red.opacity(0.8) : Color.white.opacity(0.08), lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var panelKeys: some View {
-        Card(title: L("⌘Tab paneli açıkken"), icon: "rectangle.on.rectangle") {
-            VStack(alignment: .leading, spacing: 7) {
-                keyLine(["Tab"], L("İleri / geri (⇧ ile geri)"))
-                keyLine(["←", "→", "↑", "↓"], L("Gezin"))
-                keyLine(["↩"], L("Seçili pencereye geç"))
-                keyLine(["Esc"], L("İptal"))
-                keyLine(["W", "M", "H", "Q"], L("Kapat · Küçült · Gizle · Çık"))
-                keyLine(["S"], L("Uygulamanın ses cihazını değiştir"))
-                keyLine(["A"], L("Sadece bir uygulamanın pencereleri"))
-            }
-        }
-    }
-
-    private func keyLine(_ keys: [String], _ text: String) -> some View {
-        HStack(spacing: 12) {
-            KeyCombo(keys: keys, size: 10.5).frame(width: 150, alignment: .leading)
-            Text(text).font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
-            Spacer()
-        }
-    }
+private struct ShortcutsWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 // MARK: - Sahne
@@ -143,31 +204,41 @@ struct DemoStage: View {
 
     var body: some View {
         TimelineView(.animation) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
-            ZStack(alignment: .bottom) {
-                DemoScene(demo: demo, t: t)
-                    .frame(width: Self.size.width, height: Self.size.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
-                pressedKeys(t)
-                    .offset(y: 18)
-            }
-            .padding(.bottom, 18)
-            .frame(maxWidth: .infinity)
+            DemoStageFrame(demo: demo, t: ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period)
         }
     }
+}
 
-    /// Kısayolun tuşları: basılı olduğu sürede kırmızı yanar
-    private func pressedKeys(_ t: Double) -> some View {
-        let down = DemoScene.keysDown(demo, t)
+/// Sahnenin tek karesi, tuşlarıyla (ekran dışında kare kare çizmek için)
+struct DemoStageFrame: View {
+    let demo: ShortcutDemo
+    let t: Double
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            DemoScene(demo: demo, t: t)
+                .frame(width: DemoStage.size.width, height: DemoStage.size.height)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
+            pressedKeys
+                .offset(y: 18)
+        }
+        .padding(.bottom, 18)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Kısayolun tuşları: basılı olduğu sürede kırmızı yanar ("/" sonrası seçenekler sahnede gösterilmez)
+    private var pressedKeys: some View {
+        let keys = ShortcutTiming.alternatives(demo.keys).first ?? []
         return HStack(spacing: 5) {
-            ForEach(Array(demo.keys.enumerated()), id: \.offset) { _, k in
-                KeyCap(key: k, size: 13)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(down ? Brand.red : Color.black.opacity(0.6)))
+            ForEach(Array(keys.enumerated()), id: \.offset) { i, k in
+                let down = DemoScene.keyDown(demo, i, t)
+                ShortcutCap(key: k, size: 13, down: down)
                     .scaleEffect(down ? 0.94 : 1)
             }
         }
         .padding(6)
+        .fixedSize()   // sahne dar önerse de tuşlar tam boyda
         .background(Capsule().fill(.black.opacity(0.55)))
     }
 }
@@ -176,14 +247,34 @@ struct DemoStage: View {
 struct DemoScene: View {
     let demo: ShortcutDemo
     let t: Double
-    private var W: CGFloat { DemoStage.size.width }
-    private var H: CGFloat { DemoStage.size.height }
+    var W: CGFloat { DemoStage.size.width }
+    var H: CGFloat { DemoStage.size.height }
 
     static func keysDown(_ d: ShortcutDemo, _ t: Double) -> Bool {
         switch d {
         case .switcher, .preview: return t > 0.08 && t < 0.78
         case .audio: return (t > 0.08 && t < 0.16) || (t > 0.42 && t < 0.5)
+        case .panelClose: return t > 0.36 && t < 0.44
+        case .snap: return t > 0.1 && t < 0.62
+        case .filesTabs: return t > 0.08 && t < 0.72
+        case .filesPreview: return (t > 0.1 && t < 0.17) || (t > 0.8 && t < 0.87)
+        case .markup: return t > 0.06 && t < 0.13
+        case .videoCut: return (t > 0.3 && t < 0.37) || (t > 0.6 && t < 0.67)
         default: return t > 0.06 && t < 0.18
+        }
+    }
+
+    /// Sahnedeki i. tuş t anında basılı mı (⌘ gibi tutulan tuşla dokunulan tuş ayrı yanar)
+    static func keyDown(_ d: ShortcutDemo, _ i: Int, _ t: Double) -> Bool {
+        switch d {
+        case .switcher, .preview:
+            return i == 0 ? keysDown(d, t) : (t > 0.08 && t < 0.13) || (0..<3).contains { k in
+                let a = 0.12 + 0.16 * Double(k + 1)
+                return t > a - 0.02 && t < a + 0.03
+            }
+        case .filesTabs:
+            return i == 0 ? keysDown(d, t) : [0.12, 0.3, 0.48].contains { t > $0 && t < $0 + 0.06 }
+        default: return keysDown(d, t)
         }
     }
 
@@ -229,18 +320,24 @@ struct DemoScene: View {
         case .tile: tile
         case .search: search
         case .awake: awake
+        case .panelClose: panelClose
+        case .snap: snap
+        case .filesTabs: filesTabs
+        case .filesPreview: filesPreview
+        case .markup: markup
+        case .videoCut: videoCut
         }
     }
 
     // MARK: Ortak parçalar
 
     /// İlerleme: a…b arasında 0→1 (yumuşak)
-    private func p(_ a: Double, _ b: Double) -> Double {
+    func p(_ a: Double, _ b: Double) -> Double {
         let x = min(max((t - a) / (b - a), 0), 1)
         return x * x * (3 - 2 * x)
     }
 
-    private func window(_ color: Color, _ frame: CGRect, title: Bool = true) -> some View {
+    func window(_ color: Color, _ frame: CGRect, title: Bool = true) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 3) {
                 Circle().fill(Color(red: 1, green: 0.37, blue: 0.34)).frame(width: 5, height: 5)
@@ -267,19 +364,19 @@ struct DemoScene: View {
         .position(x: frame.midX, y: frame.midY)
     }
 
-    private var desktopWindows: some View {
+    var desktopWindows: some View {
         ZStack(alignment: .topLeading) {
             window(Color(red: 0.20, green: 0.32, blue: 0.55), CGRect(x: 40, y: 34, width: 230, height: 150))
             window(Color(red: 0.24, green: 0.24, blue: 0.28), CGRect(x: 220, y: 60, width: 250, height: 160))
         }
     }
 
-    private func flash(at a: Double) -> some View {
+    func flash(at a: Double) -> some View {
         let f = max(0, 1 - abs(t - a) / 0.05)
         return Color.white.opacity(f * 0.7).frame(width: W, height: H).allowsHitTesting(false)
     }
 
-    private func thumbnail(from: Double) -> some View {
+    func thumbnail(from: Double) -> some View {
         let k = p(from, from + 0.18)
         let w = W - (W - 90) * k
         let h = H - (H - 44) * k
@@ -314,7 +411,7 @@ struct DemoScene: View {
         }
     }
 
-    private func switcher(previews: Bool) -> some View {
+    func switcher(previews: Bool) -> some View {
         let icons = ["safari.fill", "folder.fill", "music.note", "paintbrush.fill"]
         let colors: [Color] = [.blue, .cyan, .pink, .orange]
         let show = t > 0.1 && t < 0.8
@@ -499,7 +596,7 @@ struct DemoScene: View {
         }
     }
 
-    private func lerp(_ a: CGRect, _ b: CGRect, _ k: Double) -> CGRect {
+    func lerp(_ a: CGRect, _ b: CGRect, _ k: Double) -> CGRect {
         let c = CGFloat(k)
         return CGRect(x: a.minX + (b.minX - a.minX) * c, y: a.minY + (b.minY - a.minY) * c,
                       width: a.width + (b.width - a.width) * c, height: a.height + (b.height - a.height) * c)

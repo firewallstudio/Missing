@@ -115,7 +115,10 @@ final class DeviceStore: ObservableObject {
     }
 
     /// eqMac vb. ses yönlendiren sanal cihazlar: listelerde gösterilmez.
+    /// Missing'in ekolayzır için kurduğu özel birleşik cihaz da (yalnız Missing'e görünür) buraya girer:
+    /// hiçbir listede çıkmaz, hatırlanmaz, ona geçilmez.
     static func isPassthrough(uid: String, name: String) -> Bool {
+        if uid.hasPrefix("com.firewallstudio.missing.") { return true }
         let s = (uid + " " + name).lowercased()
         return s.contains("eqmac")
     }
@@ -158,6 +161,7 @@ final class DeviceStore: ObservableObject {
                 let old = known[i].uid
                 known[i].uid = dev.uid
                 if cycle.remove(old) != nil { cycle.insert(dev.uid) }
+                EQProfileStore.shared.moveProfile(from: old, to: dev.uid)   // ekolayzır ayarı da cihazla gelsin
                 if panelSet.remove(old) != nil { panelSet.insert(dev.uid) }
                 if lastSelectedUID == old { lastSelectedUID = dev.uid }
                 for (bid, uid) in appAudio where uid == old { appAudio[bid] = dev.uid }

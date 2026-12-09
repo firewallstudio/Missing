@@ -19,6 +19,12 @@ final class MenuBarActions: ObservableObject {
     var quit: () -> Void = {}
     var isRecording: () -> Bool = { false }
     var eqChanged: () -> Void = {}
+    /// Dosyalar penceresini aç (açıksa öne getir)
+    var openFiles: () -> Void = {}
+    /// ⌘Space dosya arama penceresi
+    var openFileSearch: () -> Void = {}
+    /// Ses kısayolundaki gibi sıradaki ses cihazına geç
+    var nextAudioDevice: () -> Void = {}
 
     func refresh() { objectWillChange.send() }
 }
@@ -45,7 +51,8 @@ private final class MenuPanelWindow: NSPanel {
 
     func show(below button: NSStatusBarButton?) {
         DeviceStore.shared.refresh()
-        if MonitorSettings.showInMenu { Monitors.shared.refresh() }
+        // Monitör bölümü panelde gizliyse DDC okunmaz
+        if MonitorSettings.showInMenu, MenuBarLayoutStore.shared.layout.isOn(section: .monitors) { Monitors.shared.refresh() }
         actions.refresh()
         let p = panel ?? make()
         panel = p
@@ -97,7 +104,7 @@ private final class MenuPanelWindow: NSPanel {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         p.appearance = NSAppearance(named: .darkAqua)
         let view = MenuBarView(actions: actions, store: DeviceStore.shared, updater: Updater.shared,
-                               monitors: Monitors.shared, controller: self)
+                               monitors: Monitors.shared, layout: MenuBarLayoutStore.shared, controller: self)
         let host = NSHostingView(rootView: view)
         host.frame = NSRect(x: 0, y: 0, width: 340, height: 420)
         p.contentView = host
@@ -148,26 +155,25 @@ struct MenuBarView: View {
     @ObservedObject var store: DeviceStore
     @ObservedObject var updater: Updater
     @ObservedObject var monitors: Monitors
-    let controller: MenuBarPanelController
+    @ObservedObject var layout: MenuBarLayoutStore
+    /// nil: Ayarlar'daki önizleme (hiçbir eylem çalışmaz)
+    let controller: MenuBarPanelController?
+    /// Ayarlar'daki küçük önizleme: cam bulanıklığı yerine düz koyu zemin
+    var preview = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
             if updater.updateAvailable, let v = updater.latest?.version { updateBanner(v) }
             if needsAccess { accessBanner }
-            if Feature.sound.isOn { audioSection }
-            if Feature.quick.isOn, Equalizer.available { eqSection }
-            quickGrid
-            if KeepAwakeSettings.enabled { awakeSection }
-            if MonitorSettings.showInMenu, !monitors.displays.isEmpty { PanelMonitorSection(monitors: monitors) }
-            footer
+            ForEach(shownSections) { section($0) }
         }
         .padding(14)
         .frame(width: 340)
         .fixedSize(horizontal: false, vertical: true)
         .background(
             ZStack {
-                GlassBlur(material: .hudWindow)
+                if preview { Color(white: 0.13) } else { GlassBlur(material: .hudWindow) }
                 Color.black.opacity(0.25)
             }
         )
@@ -181,8 +187,44 @@ struct MenuBarView: View {
         #if SNAPSHOT
         return false
         #else
-        return Onboarding.needsAccessibility && !AXIsProcessTrusted()
+        return !preview && Onboarding.needsAccessibility && !AXIsProcessTrusted()
         #endif
+    }
+
+    /// Paneli kapatıp eylemi çalıştır; önizlemede hiçbir şey yapma
+    private func run(after delay: Double = 0.12, _ action: @escaping () -> Void) {
+        controller?.run(after: delay, action)
+    }
+
+    // MARK: Düzen
+
+    /// Düzende açık, özelliği açık ve gösterecek bir şeyi olan bölümler, kullanıcının sırasıyla
+    private var shownSections: [MenuBarSectionID] {
+        let l = layout.layout
+        return l.sectionOrder.filter { s in
+            guard l.isOn(section: s), s.isAvailable else { return false }
+            switch s {
+            case .monitors: return !monitors.displays.isEmpty
+            case .quick: return !shownTiles.isEmpty
+            default: return true
+            }
+        }
+    }
+
+    private var shownTiles: [MenuBarTileID] {
+        let l = layout.layout
+        return l.tileOrder.filter { l.isOn(tile: $0) && $0.isAvailable }
+    }
+
+    @ViewBuilder private func section(_ s: MenuBarSectionID) -> some View {
+        switch s {
+        case .audio: audioSection
+        case .equalizer: eqSection
+        case .quick: quickGrid
+        case .awake: awakeSection
+        case .monitors: PanelMonitorSection(monitors: monitors)
+        case .footer: footer
+        }
     }
 
     // MARK: Üst
@@ -192,7 +234,7 @@ struct MenuBarView: View {
             Image(nsImage: Brand.leaf).resizable().frame(width: 20, height: 20)
             Text("Missing").font(.system(size: 14, weight: .bold))
             Spacer()
-            iconButton("gearshape.fill", L("Ayarlar…")) { controller.run { actions.openSettings(.general) } }
+            iconButton("gearshape.fill", L("Ayarlar…")) { run { actions.openSettings(.general) } }
             iconButton("power", L("Missing'den Çık")) { actions.quit() }
         }
     }
@@ -209,7 +251,7 @@ struct MenuBarView: View {
     }
 
     private func updateBanner(_ v: String) -> some View {
-        Button { controller.run { actions.installUpdate() } } label: {
+        Button { run { actions.installUpdate() } } label: {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.down.circle.fill").font(.system(size: 16))
                 Text(L("Güncelleme var: %@ · Yükle", v)).font(.system(size: 12, weight: .semibold))
@@ -222,7 +264,7 @@ struct MenuBarView: View {
     }
 
     private var accessBanner: some View {
-        Button { controller.run { SettingsModel.open("Privacy_Accessibility") } } label: {
+        Button { run { SettingsModel.open("Privacy_Accessibility") } } label: {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 Text(L("Erişilebilirlik izni ver")).font(.system(size: 12, weight: .medium))
@@ -237,7 +279,7 @@ struct MenuBarView: View {
     // MARK: Ses
 
     private var audioSection: some View {
-        let rows = store.rows.filter(\.isConnected)
+        let rows = layout.layout.audioRows(store.rows)
         return VStack(alignment: .leading, spacing: 6) {
             sectionTitle(L("Ses çıkışı"))
             VStack(spacing: 2) {
@@ -276,6 +318,8 @@ struct MenuBarView: View {
     /// Hızlı ön ayarlar ve ön kazanç. Ön ayara basmak ekolayzırı açar; seçiliye tekrar basmak kapatır.
     private var eqSection: some View {
         let on = EQSettings.enabled
+        // Ön ayar ve ön kazanç satırları ekolayzır, son satır dengeleyici özelliği açıkken
+        let eqFeature = FeatureID.equalizer.isOn
         let gains = EQSettings.gains
         let current = EQSettings.presets.firstIndex { zip($0.gains, gains).allSatisfy { abs($0 - $1) < 0.05 } }
         let preamp = Binding<Double>(get: { EQSettings.preamp }, set: { v in
@@ -285,24 +329,26 @@ struct MenuBarView: View {
         })
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                sectionTitle(L("Ekolayzır"))
+                sectionTitle(eqFeature ? L("Ekolayzır") : L("Ses dengeleyici"))
                 Spacer()
-                if on {
+                if on && eqFeature {
                     Text(current.map { EQSettings.presets[$0].name } ?? L("Özel"))
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(Brand.red)
                         .lineLimit(1)
                 }
-                if let err = Equalizer.shared.lastError, on {
+                if let err = Equalizer.shared.lastError, on || LevelerSettings.enabled {
                     Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(.orange)
                         .help(err)
                 }
-                Button { controller.run { actions.openSettings(.quick) } } label: {
+                Button { run { actions.openSettings(.audio) } } label: {
                     Image(systemName: "gearshape.fill").font(.system(size: 10)).foregroundStyle(.white.opacity(0.45))
                         .frame(width: 18, height: 18).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(L("Ayarlar…"))
             }
+            if eqFeature {
             HStack(spacing: 5) {
                 Button { setEQ(!on) } label: {
                     Image(systemName: "slider.vertical.3")
@@ -336,7 +382,8 @@ struct MenuBarView: View {
                     .help(L("Sıfırlamak için çift tıkla"))
             }
             .padding(.trailing, 2)
-            levelerRow
+            }
+            if FeatureID.leveler.isOn { levelerRow }
         }
     }
 
@@ -366,7 +413,7 @@ struct MenuBarView: View {
             Slider(value: level, in: 0...100).tint(Brand.red)
                 .disabled(!on)
                 .opacity(on ? 1 : 0.5)
-            Text("%\(Int(LevelerSettings.level))")
+            Text(LPercent(Int(LevelerSettings.level)))
                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white.opacity(on ? 0.8 : 0.45))
                 .frame(width: 54, alignment: .trailing)
@@ -387,63 +434,114 @@ struct MenuBarView: View {
 
     // MARK: Hızlı eylemler
 
+    /// Kullanıcının seçtiği kutucuklar, iki sütun. Tek kalan son kutucuk tam genişlikte.
     private var quickGrid: some View {
-        let recording = actions.isRecording()
-        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+        let tiles = shownTiles
+        let rows = stride(from: 0, to: tiles.count, by: 2).map { Array(tiles[$0..<min($0 + 2, tiles.count)]) }
         return VStack(alignment: .leading, spacing: 6) {
             sectionTitle(L("Hızlı"))
-            LazyVGrid(columns: cols, spacing: 8) {
-                if TileSettings.enabled {
-                    tile("rectangle.split.3x1", L("Ekranı böl"), "⌘<") { controller.run { actions.tile() } }
-                }
-                if CaptureSettings.enabled {
-                    tile("rectangle.dashed", L("Ekran alıntısı"), "⌘⇧4") { controller.run(after: 0.25) { actions.capture(.area) } }
-                    if recording {
-                        tile("stop.circle.fill", L("Kaydı durdur"), "⌘⇧5", active: true) { controller.run { actions.stopRecording() } }
-                    } else {
-                        tile("record.circle", L("Ekranı kaydet"), "⌘⇧5") { controller.run(after: 0.25) { actions.capture(.recordScreen) } }
-                    }
-                    tile("scroll", L("Kaydırmalı"), "⌘⇧6") { controller.run(after: 0.25) { actions.capture(.scroll) } }
-                }
-                if PowerProfiles.active {
-                    let p = PowerProfiles.shared.current ?? (PowerProfiles.shared.onBattery ? .saver : .performance)
-                    tile(p.symbol, L("Güç: %@", p.title), p == .saver ? "600 nit · 60 Hz" : "1600 nit · 120 Hz",
-                         active: p == .saver) {
-                        PowerProfiles.shared.toggle()
-                        actions.refresh()
+            VStack(spacing: 8) {
+                ForEach(rows, id: \.first) { pair in
+                    HStack(spacing: 8) {
+                        ForEach(pair) { quickTile($0) }
                     }
                 }
-                if ShortcutDemo.allCases.contains(where: \.enabled) {
-                    tile("keyboard", L("Kısayollar"), nil) { controller.run { actions.openSettings(.shortcuts) } }
-                }
-                tile("computermouse.fill", L("Mouse"), MouseEngine.shared.config.enabled ? L("Açık") : L("Kapalı"),
-                     active: false) { controller.run { actions.openMouse() } }
             }
         }
     }
 
-    private func tile(_ symbol: String, _ title: String, _ keys: String?, active: Bool = false,
-                      _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    /// Kutucuğun paneldeki hali: simge, ad, ipucu, durum ve eylem
+    private struct TileSpec {
+        var symbol: String
+        var title: String
+        var help: String?
+        var active = false
+        var action: () -> Void
+    }
+
+    private func spec(_ t: MenuBarTileID) -> TileSpec {
+        switch t {
+        case .tile:
+            return TileSpec(symbol: t.icon, title: t.title, help: "⌘<") { run { actions.tile() } }
+        case .area:
+            return TileSpec(symbol: t.icon, title: t.title, help: "⌘⇧4") { run(after: 0.25) { actions.capture(.area) } }
+        case .record:
+            if actions.isRecording() {
+                return TileSpec(symbol: "stop.circle.fill", title: L("Kaydı durdur"), help: "⌘⇧5", active: true) {
+                    run { actions.stopRecording() }
+                }
+            }
+            return TileSpec(symbol: t.icon, title: t.title, help: "⌘⇧5") { run(after: 0.25) { actions.capture(.recordScreen) } }
+        case .scroll:
+            return TileSpec(symbol: t.icon, title: t.title, help: "⌘⇧6") { run(after: 0.25) { actions.capture(.scroll) } }
+        case .screen:
+            return TileSpec(symbol: t.icon, title: t.title, help: "⌘⇧3") { run(after: 0.25) { actions.capture(.screen) } }
+        case .window:
+            return TileSpec(symbol: t.icon, title: t.title, help: nil) { run(after: 0.25) { actions.capture(.window) } }
+        case .power:
+            let p = PowerProfiles.shared.current ?? (PowerProfiles.shared.onBattery ? .saver : .performance)
+            return TileSpec(symbol: p.symbol, title: t.title, help: L("Güç: %@", p.title) + " · " + p.detail, active: p == .saver) {
+                PowerProfiles.shared.toggle()
+                actions.refresh()
+            }
+        case .shortcuts:
+            return TileSpec(symbol: t.icon, title: t.title, help: nil) { run { actions.openSettings(.shortcuts) } }
+        case .mouse:
+            let on = MouseEngine.shared.config.enabled
+            return TileSpec(symbol: t.icon, title: t.title, help: on ? L("Açık") : L("Kapalı"), active: on) {
+                run { actions.openMouse() }
+            }
+        case .files:
+            return TileSpec(symbol: t.icon, title: t.title, help: nil) { run { actions.openFiles() } }
+        case .fileSearch:
+            return TileSpec(symbol: t.icon, title: t.title, help: "⌘Space") { run { actions.openFileSearch() } }
+        case .cleanup:
+            return TileSpec(symbol: t.icon, title: t.title, help: nil) { run { actions.openSettings(.cleanup) } }
+        case .keepAwake:
+            let awake = KeepAwake.shared
+            return TileSpec(symbol: t.icon, title: t.title, help: awake.statusText, active: awake.isOn) {
+                guard controller != nil else { return }
+                awake.toggle()
+                actions.refresh()
+            }
+        case .equalizer:
+            let on = EQSettings.enabled
+            return TileSpec(symbol: t.icon, title: t.title, help: on ? L("Ekolayzırı kapat") : L("Ekolayzırı aç"), active: on) {
+                guard controller != nil else { return }
+                setEQ(!on)
+            }
+        case .nextAudio:
+            return TileSpec(symbol: t.icon, title: t.title, help: store.nextDevice().map { L("Sıradaki: %@", $0.name) }) {
+                guard controller != nil else { return }
+                actions.nextAudioDevice()
+                actions.refresh()
+            }
+        case .settings:
+            return TileSpec(symbol: t.icon, title: t.title, help: nil) { run { actions.openSettings(.general) } }
+        }
+    }
+
+    private func quickTile(_ t: MenuBarTileID) -> some View {
+        let s = spec(t)
+        return Button(action: s.action) {
             HStack(spacing: 9) {
-                Image(systemName: symbol)
+                Image(systemName: s.symbol)
                     .font(.system(size: 12, weight: .semibold))
                     .frame(width: 28, height: 28)
-                    .background(Circle().fill(active ? Color.white : Brand.red))
-                    .foregroundStyle(active ? Brand.red : .white)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    if let keys {
-                        Text(keys).font(.system(size: 10.5, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.5))
-                    }
-                }
+                    .background(Circle().fill(s.active ? Color.white : Brand.red))
+                    .foregroundStyle(s.active ? Brand.red : .white)
+                Text(s.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(active ? Brand.red.opacity(0.35) : Color.white.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(s.active ? Brand.red.opacity(0.35) : Color.white.opacity(0.08)))
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(MenuRowStyle(radius: 14))
+        .help(s.help ?? "")
     }
 
     // MARK: Uyanık tut
@@ -465,11 +563,12 @@ struct MenuBarView: View {
                         .foregroundStyle(awake.isHolding ? Brand.red : .white.opacity(0.5))
                         .lineLimit(1)
                 }
-                Button { controller.run { actions.openSettings(.awake) } } label: {
+                Button { run { actions.openSettings(.awake) } } label: {
                     Image(systemName: "gearshape.fill").font(.system(size: 10)).foregroundStyle(.white.opacity(0.45))
                         .frame(width: 18, height: 18).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(L("Ayarlar…"))
             }
             HStack(spacing: 5) {
                 Image(systemName: awake.isOn ? KeepAwake.symbol : "cup.and.saucer")
@@ -540,13 +639,13 @@ struct MenuBarView: View {
 
     private var footer: some View {
         HStack {
-            Button { controller.run { actions.checkUpdates() } } label: {
+            Button { run { actions.checkUpdates() } } label: {
                 Label(L("Güncellemeleri denetle…"), systemImage: "arrow.triangle.2.circlepath").font(.system(size: 11.5))
             }
             .buttonStyle(.plain)
             .foregroundStyle(.white.opacity(0.6))
             Spacer()
-            Button { controller.run { actions.openSettings(.request) } } label: {
+            Button { run { actions.openSettings(.request) } } label: {
                 Label(L("Özellik iste"), systemImage: "lightbulb").font(.system(size: 11.5))
             }
             .buttonStyle(.plain)
@@ -555,7 +654,7 @@ struct MenuBarView: View {
     }
 
     private func sectionTitle(_ s: String) -> some View {
-        Text(s.uppercased(with: Locale.current))
+        Text(LUpper(s))
             .font(.system(size: 10, weight: .bold))
             .foregroundStyle(.white.opacity(0.45))
             .padding(.leading, 4)

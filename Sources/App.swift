@@ -102,6 +102,7 @@ import UserNotifications
             if !model.anyPreviews { self.switcher.clearThumbs() }
         }
         model.onShortcutsChanged = { [weak self] in self?.applyExtraNative() }
+        model.onSnapBarChanged = { [weak self] in self?.applySnapBar() }
         model.onInstallUpdate = { [weak self] release in self?.installUpdate(release) }
         settings = SettingsWindowController(model: model)
         wireMenuPanel()
@@ -115,10 +116,10 @@ import UserNotifications
         extraKeys.onScrolling = { [weak self] in self?.capture.scrollingScreenshot() }
         extraKeys.onTile = { [weak self] in self?.tiling.trigger() }
         extraKeys.onKeepAwake = { KeepAwake.shared.toggle() }
-        // Harici monitör listesi (parlaklık / ses için)
-        Monitors.shared.refresh(rescan: true)
+        // Harici monitör listesi (parlaklık / ses için; özellik kapalıyken taranmaz)
+        if FeatureID.monitors.isOn { Monitors.shared.refresh(rescan: true) }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { Monitors.shared.refresh(rescan: true) }
+            MainActor.assumeIsolated { if FeatureID.monitors.isOn { Monitors.shared.refresh(rescan: true) } }
         }
         // ⌘Space dosya arama (indeks arka planda hazırlanır)
         fileSearch = FileSearchController()
@@ -205,6 +206,7 @@ import UserNotifications
         if switcher.isRunning { switcher.applyNative() }
         applyExtraNative()
         dockDrag.start()
+        applySnapBar()
         model.onFilesChanged()
         if !model.anyPreviews { switcher.clearThumbs() }
         if FileSearchSettings.enabled { FileIndex.shared.start() } else {
@@ -219,7 +221,12 @@ import UserNotifications
         if FileSearchSettings.enabled { FileIndex.shared.start() }
         PowerProfiles.shared.start()   // sadece MacBook Pro 14" M4 Pro'da bir şey yapar
         KeepAwake.shared.start()
-        if EQSettings.enabled || LevelerSettings.enabled { Equalizer.shared.apply() }
+        // Ekolayzır çıkış cihazını izler; cihaz değişince o cihazın ayarı yüklenir, açık ekranlar yenilenir
+        Equalizer.shared.onProfileChanged = { [weak self] in
+            self?.model?.refresh()
+            self?.menuPanel.actions.refresh()
+        }
+        Equalizer.shared.activate()
         if model.anyPreviews, !CGPreflightScreenCaptureAccess() {
             _ = CGRequestScreenCaptureAccess()
         }
@@ -245,13 +252,22 @@ import UserNotifications
     }
 
     private func startInput() {
+        inputStarted = true
         startMouse()
         if FileSearchSettings.enabled { finderSearch.start() }
         switcher.start()
         applyExtraNative()
         dockDrag.start()
         FinderDockClick.shared.apply()
-        snapBar.start()
+        applySnapBar()
+    }
+
+    /// Dinleyiciler başladı mı (izin geldikten sonra)
+    private var inputStarted = false
+
+    /// Bölme çubuğu yalnız özelliği (ve ekranı böl) açıkken sürüklemeleri dinler
+    private func applySnapBar() {
+        if FeatureID.snapBar.isOn && inputStarted { snapBar.start() } else { snapBar.stop() }
     }
 
     /// İkinci bir kopya açılmaya çalıştı ve kendini kapattı: bu kopya öne çıksın
@@ -487,6 +503,13 @@ import UserNotifications
         a.quit = { NSApp.terminate(nil) }
         a.isRecording = { [weak self] in self?.capture.isRecording ?? false }
         a.eqChanged = { [weak self] in self?.model?.refresh() }
+        a.openFiles = { FilesManager.shared.open() }
+        a.openFileSearch = { [weak self] in self?.fileSearch.toggle() }
+        a.nextAudioDevice = { [weak self] in
+            guard let self, let next = self.store.nextDevice() else { return }
+            self.store.switchTo(uid: next.uid)
+            if self.store.showHUD { self.showDeviceHUD() }
+        }
     }
 
     private func showUpdatePopup(check: Bool) {
@@ -530,6 +553,7 @@ import UserNotifications
         MousePointer.restoreLeftovers()
         Onboarding.prepare()   // eski kurulumlarda ilk kurulum ekranı çıkmasın
         Migration.run()   // eski GlassTab/AudioHop ayarlarını taşı (DeviceStore'dan önce)
+        FeatureMigration.run()   // eski sekme anahtarları (section.*) → özellik başına bayraklar
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate

@@ -122,13 +122,13 @@ struct SwitchObservation: Equatable {
     /// Bu Mac'in girişi (profilde saklı; geçişlerle değişmez)
     func macInput(for d: Monitors.Display) -> Int? { profile(for: d.key)?.macInput }
 
-    /// Deneme sonucunu yaz. Mac'in kendi girişi hiçbir zaman "çalışmadı" ya da gizli yapılmaz.
-    private func setTest(_ key: MonitorKey, value: Int, _ t: InputTest, hide: Bool) {
+    /// Deneme sonucunu yaz. Mac'in kendi girişi hiçbir zaman "çalışmadı" yapılmaz. Çalışmayan giriş listede kalır
+    /// (kaldırmak kullanıcının işi); panelde düğmesi çıkmaz (MonitorProfile.panelInputs).
+    private func setTest(_ key: MonitorKey, value: Int, _ t: InputTest) {
         update(key) { p in
             guard let i = p.inputs.firstIndex(where: { $0.value == value }) else { return }
             if value == p.macInput, t == .fails { return }
             p.inputs[i].test = t
-            p.inputs[i].hidden = value == p.macInput ? false : hide
         }
     }
 
@@ -144,7 +144,20 @@ struct SwitchObservation: Equatable {
         cardVisible = max(0, cardVisible - 1)
     }
 
-    private var needsPolling: Bool { cardVisible > 0 || flows.values.contains { $0.wantsFreshInput } }
+    /// Ayarlar penceresi açık mı: kapanınca kartın onDisappear'ı gelmeyebilir, sayaç yanılmasın
+    private var settingsOpen = true
+
+    /// Ayarlar penceresi gösterildi / kapandı (SettingsWindowController)
+    func settingsWindow(open: Bool) {
+        settingsOpen = open
+        guard open, cardVisible > 0 else { return }
+        monitors?.refreshInputs()
+        ensurePolling()
+    }
+
+    private var needsPolling: Bool {
+        (cardVisible > 0 && settingsOpen && MonitorSettings.showInMenu) || flows.values.contains { $0.wantsFreshInput }
+    }
 
     private func ensurePolling() {
         guard !pollActive, needsPolling else { return }
@@ -190,16 +203,20 @@ struct SwitchObservation: Equatable {
         ensurePolling()
     }
 
-    /// Yeniden tanımlarken: hâlâ var olan girişlerin adı, gizliliği ve deneme sonucu korunur;
-    /// kullanıcı başka yöntem denediyse o yöntem kalır. Bu Mac'in girişi de korunur: monitör o sırada başka bir
+    /// Yeniden tanımlarken: hâlâ var olan girişlerin adı, kaldırılmışlığı ve deneme sonucu korunur; elle eklenenler
+    /// kalır; ses kaydırıcısı seçimi kalır; kullanıcı başka yöntem denediyse o yöntem kalır. Bu Mac'in girişi de korunur: monitör o sırada başka bir
     /// cihazı gösteriyor olabilir, okunan değer Mac'in girişi olmayabilir (yanlışsa kullanıcı elle düzeltir).
     private func carryOver(from old: MonitorProfile, into p: inout MonitorProfile) {
         for i in p.inputs.indices {
             guard let o = old.inputs.first(where: { $0.value == p.inputs[i].value }) else { continue }
             p.inputs[i].customName = o.customName
-            p.inputs[i].hidden = o.hidden
+            p.inputs[i].removed = o.removed
             p.inputs[i].test = o.test
         }
+        for o in old.inputs where o.manual && !p.inputs.contains(where: { $0.value == o.value }) {
+            p.inputs.append(o)
+        }
+        p.volume = old.volume
         if old.triedMethods.contains(old.method), old.method != .standard60 {
             p.method = old.method
         }
@@ -208,6 +225,7 @@ struct SwitchObservation: Equatable {
             p.macInput = m
             if !p.inputs.contains(where: { $0.value == m }) { p.inputs.append(MonitorInput(value: m)) }
         }
+        p.keepMacInput()
     }
 
     /// Monitör yanıt vermedi ama kullanıcı yine de denemek istiyor: tahmini liste
@@ -237,12 +255,20 @@ struct SwitchObservation: Equatable {
         }
     }
 
-    /// Gizle / göster. Bu Mac'in girişi gizlenemez: panelden geri dönmenin tek yolu o düğme.
-    func setHidden(_ key: MonitorKey, value: Int, hidden: Bool) {
-        update(key) { p in
-            guard let i = p.inputs.firstIndex(where: { $0.value == value }), !(hidden && value == p.macInput) else { return }
-            p.inputs[i].hidden = hidden
-        }
+    /// Girişi kaldır. Bu Mac'in girişi kaldırılamaz (panelden geri dönmenin yolu o düğme); akış sürerken de olmaz.
+    func remove(_ key: MonitorKey, value: Int) {
+        guard flows[key.string] == nil else { return }
+        update(key) { _ = $0.remove(value) }
+    }
+
+    /// Kaldırılmış girişi geri getir ya da monitörün bildirmediği bir girişi ekle (denenmemiş olarak)
+    func add(_ key: MonitorKey, value: Int) {
+        update(key) { _ = $0.add(value) }
+    }
+
+    /// Ses kaydırıcısı: otomatik / hep göster / gösterme
+    func setVolumeMode(_ key: MonitorKey, _ mode: MonitorVolumeMode) {
+        update(key) { $0.volume = mode }
     }
 
     /// "Bu Mac bu girişte": etiketi elle taşı
@@ -251,7 +277,7 @@ struct SwitchObservation: Equatable {
             guard p.inputs.contains(where: { $0.value == value }) else { return }
             p.macInput = value
             _ = p.repairMacInput()
-            if let i = p.inputs.firstIndex(where: { $0.value == value }) { p.inputs[i].hidden = false }
+            p.keepMacInput()
         }
     }
 
@@ -347,12 +373,12 @@ struct SwitchObservation: Equatable {
         if obs.skipped { setFlow(key, nil); return }
         if obs.gone { setFlow(key, .asking(value)); return }
         if obs.last == value {
-            setTest(key, value: value, .works, hide: false)
+            setTest(key, value: value, .works)
             setFlow(key, nil)
             return
         }
         if let last = obs.last, let before = obs.before, last == before {
-            if before == profile(for: key)?.macInput { setTest(key, value: value, .fails, hide: false) }
+            if before == profile(for: key)?.macInput { setTest(key, value: value, .fails) }
             setFlow(key, .neverLeft(value, obs))
             return
         }
@@ -378,7 +404,7 @@ struct SwitchObservation: Equatable {
 
     /// "Geçti mi?" yanıtı
     func answer(_ key: MonitorKey, value: Int, worked: Bool) {
-        setTest(key, value: value, worked ? .works : .fails, hide: !worked)
+        setTest(key, value: value, worked ? .works : .fails)
         setFlow(key, (!worked && nextMethod(for: key) != nil) ? .failed(value) : nil)
     }
 
@@ -394,7 +420,7 @@ struct SwitchObservation: Equatable {
         guard let m = nextMethod(for: d.key) else { return }
         update(d.key) { p in
             p.method = m
-            if let i = p.inputs.firstIndex(where: { $0.value == value }) { p.inputs[i].hidden = false; p.inputs[i].test = .untested }
+            if let i = p.inputs.firstIndex(where: { $0.value == value }) { p.inputs[i].removed = false; p.inputs[i].test = .untested }
         }
         setFlow(d.key, nil)
         requestTest(d, value: value)

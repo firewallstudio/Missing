@@ -46,11 +46,31 @@ final class SettingsModel: ObservableObject {
     var onDockDragChanged: () -> Void = {}
     /// Güncellemeyi yükle (kayıt sürüyorsa önce bitirilir)
     var onInstallUpdate: (ReleaseInfo?) -> Void = { _ in }
+    /// Bölme çubuğu ya da ekranı böl açılıp kapandı (sürükleme dinleyicisi)
+    var onSnapBarChanged: () -> Void = {}
 
     /// Ayarlarda açık sayfa (menü panelinden belirli bir sayfaya gidilebilir)
     @Published var page: SettingsPage = .features
+    /// Kenar çubuğundaki arama kutusu; doluyken sayfa yerine sonuçlar görünür
+    @Published var search = ""
+    /// Sayfa açılınca kaydırılıp açılacak kartın başlığı
+    var focusCard: String?
+    /// Aynı sayfa yeniden açılınca da kartlar yeniden kurulsun (CardMemory okunur)
+    @Published private(set) var visit = 0
 
     init(store: DeviceStore) { self.store = store }
+
+    /// Bir sayfaya git, varsa kartını aç (Özellikler ve arama sonuçlarından)
+    func open(_ p: SettingsPage, card: String? = nil) {
+        if let card {
+            CardMemory.open.insert(card)
+            CardMemory.open.remove("-" + card)
+        }
+        focusCard = card
+        search = ""
+        page = p
+        visit += 1
+    }
 
     /// UserDefaults'a yazan ayarlar için Binding; değişince ekranı yeniler.
     func bind<T>(_ get: @escaping () -> T, _ set: @escaping (T) -> Void) -> Binding<T> {
@@ -99,12 +119,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     init(model: SettingsModel) { self.model = model }
 
     func show(page: SettingsPage? = nil) {
-        if let page { model.page = page }
+        if let page { model.open(page) }   // arama kutusu doluysa sonuçlar yerine sayfa görünsün
         let w = window ?? makeWindow()
         window = w
         model.refresh()
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
+        MainActor.assumeIsolated { Monitors.shared.inputs.settingsWindow(open: true) }   // Ekran sayfası açıksa giriş yenilemesi yeniden başlar
     }
 
     private func makeWindow() -> NSWindow {
@@ -139,6 +160,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// Ayarlarda izin isteyen bir özellik açıldıysa izni pencere kapanınca iste (kurulumda kapatılanlar için)
     func windowWillClose(_ notification: Notification) {
+        Monitors.shared.inputs.settingsWindow(open: false)   // monitör girişlerinin yenilenmesi durur
         guard Onboarding.done, !skipPermissionPrompt else { return }
         if Onboarding.needsAccessibility, !AXIsProcessTrusted() {
             let opts = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
@@ -153,20 +175,31 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 // MARK: - Görünüm
 
 enum SettingsPage: CaseIterable {
-    case features, general, switcher, audio, screen, files, cleanup, power, awake, quick, mouse, permissions, shortcuts, request, versions, about
+    case features, general, menubar, switcher, audio, screen, files, finder, mouse, awake, power, cleanup,
+         shortcuts, permissions, request, versions, about
+
+    /// Kenar çubuğu: aralarında küçük boşluk olan bloklar, yukarıdan aşağı
+    static let sidebarBlocks: [[SettingsPage]] = [
+        [.features],
+        [.general, .menubar],
+        [.switcher, .audio, .screen, .files, .finder, .mouse, .awake, .power, .cleanup],
+        [.shortcuts, .permissions],
+        [.request, .versions, .about],
+    ]
 
     var title: String {
         switch self {
         case .features: return L("Özellikler")
         case .general: return L("Genel")
-        case .switcher: return L("Pencere Değiştirici")
+        case .menubar: return L("Menü Çubuğu")
+        case .switcher: return L("Pencereler")
         case .audio: return L("Ses")
         case .screen: return L("Ekran")
         case .files: return L("Dosyalar")
+        case .finder: return L("Finder ve Dock")
         case .cleanup: return L("Temizlik")
         case .power: return L("Pil ve Şarj")
         case .awake: return L("Uyanık Tut")
-        case .quick: return L("Hızlı Özellikler")
         case .mouse: return L("Mouse")
         case .permissions: return L("İzinler")
         case .shortcuts: return L("Kısayollar")
@@ -180,14 +213,15 @@ enum SettingsPage: CaseIterable {
         switch self {
         case .features: return "square.grid.2x2.fill"
         case .general: return "gearshape.fill"
+        case .menubar: return "menubar.rectangle"
         case .switcher: return "rectangle.on.rectangle"
         case .audio: return "speaker.wave.2.fill"
         case .screen: return "camera.viewfinder"
         case .files: return "folder.fill"
+        case .finder: return "dock.rectangle"
         case .cleanup: return "sparkles"
         case .power: return "battery.75percent"
         case .awake: return KeepAwake.symbol
-        case .quick: return "bolt.fill"
         case .mouse: return "computermouse.fill"
         case .permissions: return "lock.shield.fill"
         case .shortcuts: return "keyboard"
@@ -202,27 +236,48 @@ struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var store: DeviceStore
     @ObservedObject var updater: Updater
-    private var page: SettingsPage { model.page }
-    @ObservedObject private var monitors = Monitors.shared
+    @ObservedObject var monitors: Monitors
     @State private var confirmRelease: ReleaseInfo?
     /// Sürümler sekmesinde büyütülmüş kutular
     @State private var expandedVersions = Set<String>()
+
+    /// Tarayıcı profilleri kartının listesi (denemelerde sahte veri verilir)
+    static var browserEntries: () -> [BrowserProfiles.BrowserEntry] = { BrowserProfiles.shared.browsersForSettings() }
+
+    init(model: SettingsModel, store: DeviceStore, updater: Updater, monitors: Monitors = .shared) {
+        self.model = model
+        self.store = store
+        self.updater = updater
+        self.monitors = monitors
+    }
+
+    /// Gösterilen sayfa: kapatılan özelliğin sayfası açıksa Özellikler
+    private var page: SettingsPage { model.page.isVisible ? model.page : .features }
+    private var searching: Bool { !model.search.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         HStack(spacing: 0) {
             sidebar
             Divider().opacity(0.3)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text((Feature.pageVisible(page) ? page : .features).title)
-                        .font(.system(size: 22, weight: .bold))
-                        .padding(.bottom, 6)
-                    pageContent
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if searching {
+                            SettingsSearchResults(model: model)
+                        } else {
+                            Text(page.title)
+                                .font(.system(size: 22, weight: .bold))
+                                .padding(.bottom, 6)
+                            pageContent
+                        }
+                    }
+                    .padding(.horizontal, 26)
+                    .padding(.top, 40)
+                    .padding(.bottom, 26)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .id("\(page)-\(model.visit)-\(searching)")
+                    .onAppear { scrollToFocus(proxy) }
                 }
-                .padding(.horizontal, 26)
-                .padding(.top, 40)
-                .padding(.bottom, 26)
-                .id(page)
             }
         }
         .frame(width: 800, height: 620)
@@ -248,20 +303,29 @@ struct SettingsView: View {
         }
     }
 
+    /// Özellikler ya da aramadan gelindiyse o karta kaydır
+    private func scrollToFocus(_ proxy: ScrollViewProxy) {
+        guard let card = model.focusCard else { return }
+        model.focusCard = nil
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(CardMemory.anchor(card), anchor: .top) }
+        }
+    }
+
     @ViewBuilder private var pageContent: some View {
-        // Kapatılan özelliğin sayfası açıksa Özellikler'e dön
-        switch Feature.pageVisible(page) ? page : .features {
+        switch page {
         case .features: FeaturesPage(model: model)
         case .request: RequestPage()
         case .general: generalTab
+        case .menubar: MenuBarSettingsPage(layout: .shared, store: store, updater: updater, monitors: monitors)
         case .switcher: windowsTab
         case .audio: audioTab
         case .screen: screenTab
+        case .files: filesTab
+        case .finder: finderTab
         case .power: powerCard
         case .awake: awakeCard
-        case .files: filesTab
         case .cleanup: CleanupTab(controller: CleanupController.shared)
-        case .quick: quickTab
         case .mouse: MouseSettingsPage(model: MouseModel.shared, devices: MouseDevices.shared)
         case .permissions: permissionsTab
         case .shortcuts: ShortcutsPage()
@@ -271,19 +335,24 @@ struct SettingsView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 8) {
                 Image(nsImage: Brand.leaf).resizable().frame(width: 22, height: 22)
                 Text("Missing").font(.system(size: 15, weight: .bold))
             }
             .padding(.horizontal, 10)
-            .padding(.top, 40)
-            .padding(.bottom, 14)
-            ForEach(SettingsPage.allCases.filter { Feature.pageVisible($0) }, id: \.self) { p in
-                if p == .general || p == .permissions || p == .request { Spacer().frame(height: 10) }
-                sidebarItem(p)
+            .padding(.top, 38)
+            .padding(.bottom, 10)
+            SettingsSearchField(text: $model.search)
+                .padding(.bottom, 8)
+            ForEach(Array(SettingsPage.sidebarBlocks.enumerated()), id: \.offset) { i, block in
+                let shown = block.filter(\.isVisible)
+                if !shown.isEmpty {
+                    if i > 0 { Spacer().frame(height: 8) }
+                    ForEach(shown, id: \.self) { sidebarItem($0) }
+                }
             }
-            Spacer()
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
         .frame(width: 210)
@@ -291,8 +360,8 @@ struct SettingsView: View {
     }
 
     private func sidebarItem(_ p: SettingsPage) -> some View {
-        let selected = (Feature.pageVisible(page) ? page : .features) == p
-        return Button { model.page = p } label: {
+        let selected = !searching && page == p
+        return Button { model.open(p) } label: {
             HStack(spacing: 9) {
                 Image(systemName: p.icon)
                     .font(.system(size: 12, weight: .semibold))
@@ -302,7 +371,7 @@ struct SettingsView: View {
                 Spacer()
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.vertical, 5)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? Brand.red.opacity(0.85) : .clear))
             .contentShape(Rectangle())
         }
@@ -314,11 +383,8 @@ struct SettingsView: View {
 
     @ViewBuilder private var audioTab: some View {
         let key = store.hotkeyChoice
+        if FeatureID.audioHotkey.isOn {
         Card(title: L("Ses cihazı kısayolu"), icon: "keyboard",
-             isOn: model.bind({ store.hotkeyEnabled }, { v in
-                 store.hotkeyEnabled = v
-                 model.onHotkeyChanged()
-             }),
              subtitle: L("%@ ile çıkış cihazını değiştir", key.symbol)) {
             Row(L("Tuş kombinasyonu"),
                 key == .cmdShift ? L("⌘ basılıyken ⇧'ye dokun. ⌘⇧4 gibi kısayolları bozmaz.") : "⌘ + Caps Lock") {
@@ -358,7 +424,10 @@ struct SettingsView: View {
                           }))
             }
         }
+        }
 
+        // Cihaz listesi: kısayolun döngüsü ve listesi, uygulamalara atanan cihazlar için
+        if FeatureID.audioHotkey.isOn || FeatureID.appAudio.isOn {
         Card(title: L("Ses cihazları"), icon: "hifispeaker.2.fill", subtitle: store.current?.name) {
             Row(L("Listede görünenler"), nil) {
                 Picker("", selection: model.bind({ store.panelShowAll }, { store.panelShowAll = $0 })) {
@@ -428,8 +497,11 @@ struct SettingsView: View {
                     .foregroundStyle(.white.opacity(0.6))
             }
         }
+        }
 
-        appAudioCard
+        if FeatureID.appAudio.isOn { appAudioCard }
+        if FeatureID.equalizer.isOn { eqCard }
+        if FeatureID.leveler.isOn { levelerCard }
     }
 
     // MARK: Uygulamaya göre ses
@@ -444,7 +516,6 @@ struct SettingsView: View {
 
     @ViewBuilder private var appAudioCard: some View {
         Card(title: L("Uygulamaya göre ses cihazı"), icon: "app.badge",
-             isOn: model.bind({ store.autoSwitchByApp }, { store.autoSwitchByApp = $0 }),
              subtitle: L("Uygulama öne gelince ses ona atadığın cihaza geçer")) {
 
             let mapped = store.appAudio.keys.sorted { appInfo($0).name.localizedCaseInsensitiveCompare(appInfo($1).name) == .orderedAscending }
@@ -517,7 +588,9 @@ struct SettingsView: View {
                  EQSettings.enabled = v
                  model.onEQChanged()
              }),
-             subtitle: L("Sistemin sesi için 10 bant; sürücü gerekmez")) {
+             // Ayar şu anki çıkış cihazınındır: adı burada, cihaz değişince kendiliğinden değişir
+             subtitle: EQProfileStore.shared.currentDeviceName ?? L("Sistemin sesi için 10 bant; sürücü gerekmez"),
+             info: L("İlk açılışta macOS ses kaydı izni sorar: ekolayzır sistemin sesini işleyip hoparlöre geri verir, hiçbir şey kaydedilmez.")) {
             if let err = eq.lastError, EQSettings.enabled {
                 Label(err, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11.5)).foregroundStyle(.orange)
@@ -546,6 +619,7 @@ struct SettingsView: View {
                     .buttonStyle(GlassButtonStyle())
                 }
                 Spacer()
+                eqCopyMenu
                 Button(L("Sıfırla")) {
                     EQSettings.gains = Array(repeating: 0, count: EQSettings.frequencies.count)
                     EQSettings.preamp = 0
@@ -554,8 +628,29 @@ struct SettingsView: View {
                 }
                 .buttonStyle(GlassButtonStyle())
             }
-            note(L("İlk açılışta macOS ses kaydı izni sorar: ekolayzır sistemin sesini işleyip hoparlöre geri verir, hiçbir şey kaydedilmez."))
         }
+    }
+
+    /// Hatırlanan başka bir cihazın ekolayzır ve dengeleyici ayarını bu cihaza kopyala
+    @ViewBuilder private var eqCopyMenu: some View {
+        let sources = EQProfileStore.shared.copySources()
+        Menu {
+            ForEach(sources, id: \.uid) { src in
+                Button(src.name) {
+                    EQProfileStore.shared.copy(from: src.uid)
+                    model.onEQChanged()
+                    model.refresh()
+                }
+            }
+        } label: {
+            Image(systemName: "doc.on.doc")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .tint(.white.opacity(0.75))
+        .fixedSize()
+        .disabled(sources.isEmpty)
+        .help(L("Başka bir cihazın ayarını kopyala"))
     }
 
     // MARK: Ses dengeleyici
@@ -567,7 +662,8 @@ struct SettingsView: View {
                  LevelerSettings.enabled = v
                  model.onEQChanged()
              }),
-             subtitle: L("Kısık sesi açar, yüksek sesi kısar: her ses aynı yükseklikte")) {
+             subtitle: L("Kısık sesi açar, yüksek sesi kısar: her ses aynı yükseklikte"),
+             info: L("Ekolayzırla aynı ses yolunu kullanır; işlemciye yükü yok denecek kadar azdır. Sessiz anlarda ve cümle aralarında ses açılmaz, ani yüksek sesler taşmadan kısılır. İlk açılışta macOS ses kaydı izni sorar; hiçbir şey kaydedilmez.")) {
             if let err = eq.lastError, LevelerSettings.enabled {
                 Label(err, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11.5)).foregroundStyle(.orange)
@@ -579,12 +675,11 @@ struct SettingsView: View {
                         eq.settingsChanged()
                     }), in: 0...100)
                     .frame(width: 200)
-                    Text("%\(Int(LevelerSettings.level))")
+                    Text(LPercent(Int(LevelerSettings.level)))
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .frame(width: 44, alignment: .trailing)
                 }
             }
-            note(L("Ekolayzırla aynı ses yolunu kullanır; işlemciye yükü yok denecek kadar azdır. Sessiz anlarda ve cümle aralarında ses açılmaz, ani yüksek sesler taşmadan kısılır. İlk açılışta macOS ses kaydı izni sorar; hiçbir şey kaydedilmez."))
         }
     }
 
@@ -608,9 +703,8 @@ struct SettingsView: View {
     // MARK: Pencereler
 
     @ViewBuilder private var windowsTab: some View {
-        ForEach(Profile.allCases, id: \.self) { p in
+        ForEach(Profile.allCases.filter(\.enabled), id: \.self) { p in
             Card(title: p.title, icon: p == .cmd ? "command" : "option",
-                 isOn: model.profileBinding(p, "enabled"),
                  subtitle: p == .cmd ? L("Kapatınca macOS'un kendi ⌘Tab'ı geri gelir") : L("Önizlemeli pencere değiştirici")) {
                 Row(L("Görünüm"), p.list ? L("Alt alta satırlar, ses listesi gibi")
                                     : p.grouped ? L("Yan yana bölümler: Tarayıcılar · Projeler · Geliştirme · Uygulamalar · Klasörler")
@@ -628,13 +722,11 @@ struct SettingsView: View {
                     .labelsHidden()
                     .frame(width: 230)
                 }
-                .disabled(!p.enabled)
                 ToggleRow(L("Pencere önizlemeleri"), p.list ? L("Liste görünümünde kullanılmaz") : L("Ekran Kaydı izni gerekir (macOS 14+)"),
                           isOn: model.profileBinding(p, "previews"))
-                    .disabled(!p.enabled || p.list)
+                    .disabled(p.list)
                 ToggleRow(L("Küçültülmüş pencereler"), L("Küçültülmüş ve penceresiz uygulamaları da göster"),
                           isOn: model.profileBinding(p, "showMinimized"))
-                    .disabled(!p.enabled)
                 Divider().opacity(0.4)
                 Row(L("Hangi uygulamalar"), L("Sadece seçilen uygulamanın pencereleri arasında geçer (ör. tüm Chrome pencereleri). Panel açıkken A ile değiştirebilirsin.")) {
                     Picker("", selection: model.bind({ p.appFilter }, { p.appFilter = $0 })) {
@@ -644,12 +736,24 @@ struct SettingsView: View {
                     .labelsHidden()
                     .frame(width: 200)
                 }
-                .disabled(!p.enabled)
                 Divider().opacity(0.4)
                 sidebarRows(p)
-                    .disabled(!p.enabled)
             }
         }
+        if FeatureID.grouped.isOn {
+            Card(title: L("Gruplu görünüm"), icon: "square.grid.3x1.below.line.grid.1x2",
+                 subtitle: L("⌘Tab'da Tarayıcılar · Projeler · Uygulamalar · Klasörler bölümleri")) {
+                groupedRows
+            }
+        }
+        if FeatureID.deepScan.isOn {
+            Card(title: L("Pencereleri her zaman bul"), icon: "scope",
+                 subtitle: L("Diğer masaüstlerindeki ve tam ekrandaki pencereler de ⌘Tab'da")) {
+                deepScanRows
+            }
+        }
+        if FeatureID.browserProfiles.isOn { browserProfilesCard }
+        if FeatureID.tile.isOn { tileCard }
     }
 
     // MARK: Dosyalar
@@ -682,15 +786,17 @@ struct SettingsView: View {
             SidebarLayoutEditor()
             note(L("Dosyalar'daki kenar çubuğunun aynısı: buradaki değişiklik açık pencerelere hemen yansır. Başlık adına çift tıklayıp değiştirebilirsin. Dosyalar'da da başlıkları sürükleyerek ya da sağ tıklayıp sıralayabilirsin."))
         }
+        if FeatureID.finderDock.isOn {
         Card(title: L("Dock'taki Finder"), icon: "dock.rectangle",
-             isOn: model.bind({ FinderDockSettings.enabled }, { FinderDockSettings.enabled = $0; FinderDockClick.shared.apply() }),
              subtitle: L("Dock'ta Finder'a tıklayınca Dosyalar açılır"), startOpen: true) {
             note(L("macOS, Dock'taki Finder simgesini değiştirmeye izin vermez; Missing bu simgeye yapılan tıklamayı yakalayıp Dosyalar'ı açar (açık pencere varsa öne getirir). Gerçek Finder'ı açmak için ⌥ basılıyken tıkla. Sağ tıklama menüsü olduğu gibi kalır. Erişilebilirlik izni gerekir."))
         }
+        }
+        if FeatureID.finderReplacement.isOn {
         Card(title: L("Finder yerine Dosyalar"), icon: "arrow.left.arrow.right.square",
-             isOn: model.bind({ FinderReplacement.enabled }, { FinderReplacement.enabled = $0 }),
              subtitle: L("Finder'da göster ve masaüstündeki klasörler Dosyalar'da açılır"), startOpen: true) {
             note(L("Path Finder ve ForkLift gibi: Dosyalar macOS'un varsayılan dosya görüntüleyicisi olur. Başka uygulamalardaki \"Finder'da göster\" (indirmeler, Spotlight ⌘Enter, VS Code, Xcode, Mail ekleri) ve masaüstünde çift tıkladığın klasörler Dosyalar'da açılır. Dock'taki klasör yığınları ve Terminal'deki open komutu Finder'da kalır: macOS klasörlerin varsayılan uygulamasını değiştirmeye izin vermez. Açık uygulamalar değişikliği yeniden açılınca görür."))
+        }
         }
         Card(title: L("Tema"), icon: "paintbrush.fill", subtitle: L("Missing, Finder, Windows ya da Cam"), startOpen: true) {
             HStack {
@@ -704,8 +810,8 @@ struct SettingsView: View {
                 .frame(width: 300)
             }
         }
+        if FeatureID.filesTabSwitcher.isOn {
         Card(title: L("Sekme değiştirici"), icon: "rectangle.stack.fill",
-             isOn: model.bind({ FilesSettings.tabSwitcherEnabled }, { FilesSettings.tabSwitcherEnabled = $0 }),
              subtitle: L("⌘\" ile sekmeler arasında, ⌘Tab gibi"), startOpen: true) {
             Row(L("Görünüm"), FilesSettings.tabSwitcherList ? L("Alt alta satırlar, ses listesi gibi") : L("Kartlar yan yana")) {
                 Picker("", selection: model.bind({ FilesSettings.tabSwitcherList ? 1 : 0 }, { FilesSettings.tabSwitcherList = $0 == 1 })) {
@@ -726,62 +832,37 @@ struct SettingsView: View {
             Divider().opacity(0.4)
             note(L("Dosyalar öndeyken ⌘ basılı tut ve \" tuşuna bas: sekmeler ⌘Tab panelindeki gibi kartlarla açılır. Her basışta bir sonrakine geçer, ⇧ ile geri gider; ⌘'yi bırakınca seçilen sekmeye geçilir. Esc vazgeçer."))
         }
+        }
         Card(title: L("Arama ve kenar çubuğu"), icon: "magnifyingglass", subtitle: L("Alt klasörlerde arama · Finder'la eşitlenen sık kullanılanlar")) {
             note(L("Arama kutusu önce bu klasörde, ardından ⌘Space aramasının indeksiyle bütün alt klasörlerde arar. Kenar çubuğundaki sık kullanılanlar Finder'la aynıdır: birinde ekleyip çıkardığın klasör ötekine de yansır. Nelerin görüneceğini Dosyalar ayarlarından seçersin."))
         }
     }
 
-    // MARK: Hızlı özellikler
+    // MARK: Finder ve Dock
 
-    @ViewBuilder private var quickTab: some View {
-        if Equalizer.available { eqCard; levelerCard }
-        Card(title: L("Gruplu görünüm"), icon: "square.grid.3x1.below.line.grid.1x2",
-             isOn: model.bind({ Profile.allCases.contains { $0.grouped && !$0.list } }, { v in
-                 if v {
-                     Profile.cmd.list = false; Profile.cmd.grouped = true; Profile.cmd.previews = true
-                 } else {
-                     for p in Profile.allCases { p.grouped = false }
-                 }
-                 model.onPreviewsChanged()
-             }),
-             subtitle: L("⌘Tab'da Tarayıcılar · Projeler · Uygulamalar · Klasörler bölümleri")) {
-            groupedRows
-        }
-        Card(title: L("Finder'da fare tuşları"), icon: "computermouse",
-             isOn: model.bind({ FinderMouseNav.enabled }, { FinderMouseNav.enabled = $0 }),
-             subtitle: L("Farenin yan tuşlarıyla klasörlerde geri / ileri")) {
-            note(L("Farenin 4. ve 5. tuşları Finder öndeyken klasörlerde geri ve ileri gider."))
-        }
-        Card(title: L("Dock'a sürükle-bırak"), icon: "dock.arrow.up.rectangle",
-             isOn: model.bind({ DockDragSettings.enabled }, { v in
-                 DockDragSettings.enabled = v
-                 model.onDockDragChanged()
-             }),
-             subtitle: L("Dosyayı Dock'taki uygulamanın üstüne getirince hemen açılır")) {
-            note(L("Bir dosyayı sürüklerken Dock'taki uygulamanın üstüne gelince beklemeden öne gelir (kapalıysa açılır); dosyayı doğrudan penceresine bırakırsın. ⌘Tab panelinde bir uygulamanın üstüne bırakırsan dosya o uygulamayla açılır."))
-        }
-        Card(title: L("Pencereleri her zaman bul"), icon: "scope",
-             isOn: model.bind({ DeepScanScope.current != .off }, { v in
-                 DeepScanScope.current = v ? .browsers : .off
-                 model.onDeepScanChanged()
-             }),
-             subtitle: L("Diğer masaüstlerindeki ve tam ekrandaki pencereler de ⌘Tab'da")) {
-            deepScanRows
-        }
-        Card(title: L("Dosya ara"), icon: "magnifyingglass",
-             isOn: model.bind({ FileSearchSettings.enabled }, { v in
-                 FileSearchSettings.enabled = v
-                 model.onFileSearchChanged()
-             }),
-             subtitle: L("Finder öndeyken ⌘Space · Spotlight gibi, sadece dosya adları")) {
-            Row(L("Dosya indeksi"), L("Dosya adları sadece bu Mac'te tutulur; içerikler okunmaz. Tüm diskleri görmek için Tam Disk Erişimi ver.")) {
-                HStack(spacing: 10) {
-                    Button(L("Tam Disk Erişimi")) { SettingsModel.open("Privacy_AllFiles") }
-                    Button(L("Yeniden tara")) { FileIndex.shared.rebuild() }
+    @ViewBuilder private var finderTab: some View {
+        if FeatureID.fileSearch.isOn {
+            Card(title: L("Dosya ara"), icon: "magnifyingglass",
+                 subtitle: L("Finder öndeyken ⌘Space · Spotlight gibi, sadece dosya adları"),
+                 info: L("Başka bir uygulama öndeyken ⌘Space her zamanki gibi Spotlight'ı açar.") + "\n"
+                     + L("Finder'ın sağ üstteki arama kutusuna yazınca da kutunun altında aynı anında sonuçlar çıkar.")) {
+                Row(L("Dosya indeksi"), L("Dosya adları sadece bu Mac'te tutulur; içerikler okunmaz. Tüm diskleri görmek için Tam Disk Erişimi ver.")) {
+                    HStack(spacing: 10) {
+                        Button(L("Tam Disk Erişimi")) { SettingsModel.open("Privacy_AllFiles") }
+                        Button(L("Yeniden tara")) { FileIndex.shared.rebuild() }
+                    }
                 }
             }
-            note(L("Başka bir uygulama öndeyken ⌘Space her zamanki gibi Spotlight'ı açar."))
-            note(L("Finder'ın sağ üstteki arama kutusuna yazınca da kutunun altında aynı anında sonuçlar çıkar."))
+        }
+        if FeatureID.finderMouseNav.isOn {
+            Card(title: L("Finder'da fare tuşları"), icon: "computermouse",
+                 subtitle: L("Farenin yan tuşlarıyla klasörlerde geri / ileri"),
+                 info: L("Farenin 4. ve 5. tuşları Finder öndeyken klasörlerde geri ve ileri gider.")) { EmptyView() }
+        }
+        if FeatureID.dockDrag.isOn {
+            Card(title: L("Dock'a sürükle-bırak"), icon: "dock.arrow.up.rectangle",
+                 subtitle: L("Dosyayı Dock'taki uygulamanın üstüne getirince hemen açılır"),
+                 info: L("Bir dosyayı sürüklerken Dock'taki uygulamanın üstüne gelince beklemeden öne gelir (kapalıysa açılır); dosyayı doğrudan penceresine bırakırsın. ⌘Tab panelinde bir uygulamanın üstüne bırakırsan dosya o uygulamayla açılır.")) { EmptyView() }
         }
     }
 
@@ -868,11 +949,14 @@ struct SettingsView: View {
 
     /// Tarayıcı profilleri: rozette yazacak adı buradan değiştir (boş bırakırsan otomatik ad)
     @ViewBuilder private var browserProfilesCard: some View {
-        let browsers = BrowserProfiles.shared.browsersForSettings().filter { $0.profiles.count > 1 }
-        if !browsers.isEmpty {
-            Card(title: L("Tarayıcı profilleri"), icon: "person.crop.circle") {
-                Text(L("⌘Tab'daki profil rozetinde yazacak ad. Boş bırakırsan tarayıcıdaki profil adı kullanılır."))
-                    .font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
+        let browsers = Self.browserEntries().filter { $0.profiles.count > 1 }
+        Card(title: L("Tarayıcı profilleri"), icon: "person.crop.circle",
+             subtitle: L("⌘Tab kartlarında tarayıcı profilinin rozeti"),
+             info: L("⌘Tab'daki profil rozetinde yazacak ad. Boş bırakırsan tarayıcıdaki profil adı kullanılır.")) {
+            if browsers.isEmpty {
+                Text(L("Birden çok profilli açık bir tarayıcı yok."))
+                    .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55))
+            } else {
                 ForEach(browsers) { b in
                     browserSection(b)
                 }
@@ -918,7 +1002,6 @@ struct SettingsView: View {
 
     @ViewBuilder private var monitorsCard: some View {
         Card(title: L("Harici monitörler"), icon: "display.2",
-             isOn: model.bind({ MonitorSettings.showInMenu }, { MonitorSettings.showInMenu = $0 }),
              subtitle: L("Menü çubuğunda parlaklık ve ses kaydırıcıları")) {
             // İçi (parlaklık, ses, girişler) MonitorInputsViews.swift'te
             MonitorsCardContent(monitors: monitors)
@@ -931,11 +1014,7 @@ struct SettingsView: View {
     @ViewBuilder private var powerCard: some View {
         let power = PowerProfiles.shared
         Card(title: L("Pil ve şarj profilleri"), icon: "battery.75percent",
-             isOn: model.bind({ PowerProfileSettings.enabled }, { v in
-                 PowerProfileSettings.enabled = v
-                 model.onPowerChanged()
-             }),
-             subtitle: L("Fişten çekince tasarruf, şarja takınca tam performans")) {
+             subtitle: L("Fişten çekince tasarruf, şarja takınca tam performans"), startOpen: true) {
             ToggleRow(L("Şarj takılıp çıkarılınca otomatik geç"), nil,
                       isOn: model.bind({ PowerProfileSettings.auto }, { PowerProfileSettings.auto = $0 }))
             Divider().opacity(0.4)
@@ -971,7 +1050,6 @@ struct SettingsView: View {
         let awake = KeepAwake.shared
         let changed: () -> Void = { model.onKeepAwakeChanged() }
         Card(title: L("Uyanık tut"), icon: KeepAwake.symbol,
-             isOn: model.bind({ KeepAwakeSettings.enabled }, { KeepAwakeSettings.enabled = $0; changed() }),
              subtitle: L("Ekran kapanmasın, Mac uyumasın"), startOpen: true) {
             Row(L("Durum"), nil) {
                 HStack(spacing: 10) {
@@ -1009,13 +1087,14 @@ struct SettingsView: View {
             if KeepAwakeSettings.batteryStop {
                 Row(L("Pil sınırı"), nil) {
                     Picker("", selection: model.bind({ KeepAwakeSettings.batteryThreshold }, { KeepAwakeSettings.batteryThreshold = $0; changed() })) {
-                        ForEach([10, 20, 30, 50], id: \.self) { v in Text("%\(v)").tag(v) }
+                        ForEach([10, 20, 30, 50], id: \.self) { v in Text(LPercent(v)).tag(v) }
                     }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 220)
                 }
             }
             Divider().opacity(0.4)
-            ToggleRow(L("Kapak kapalıyken de çalış"), L("Kapağı kapatınca Mac uyumaz, işine devam eder. Bir kez yönetici şifresi ister; Missing'e sadece uykuyu açıp kapatma izni verilir."),
+            ToggleRow(L("Kapak kapalıyken de çalış"), L("Kapağı kapatınca Mac uyumaz, işine devam eder. Bir kez yönetici şifresi ister; Missing'e sadece uykuyu açıp kapatma izni verilir.")
+                      + "\n\n" + L("Çantada açık kalmasın diye kapak kapalıyken şunlardan biri olunca Mac uyur: şarjdan çekilmesi, harici ekranın çıkarılması, süre sınırının dolması, pilin azalması ya da seçtiğin sürenin veya programın bitmesi."),
                       isOn: model.bind({ KeepAwakeSettings.lidAwake && KeepAwake.lidReady }, { on in
                           // İlk açışta dar izin kuralı kurulur; vazgeçilirse seçenek kapalı kalır
                           KeepAwakeSettings.lidAwake = on && (KeepAwake.lidReady || KeepAwake.configureLid())
@@ -1034,7 +1113,6 @@ struct SettingsView: View {
                     }
                     .labelsHidden().frame(width: 130)
                 }
-                note(L("Çantada açık kalmasın diye kapak kapalıyken şunlardan biri olunca Mac uyur: şarjdan çekilmesi, harici ekranın çıkarılması, süre sınırının dolması, pilin azalması ya da seçtiğin sürenin veya programın bitmesi."))
             } else {
                 ToggleRow(L("Kapak kapanınca ya da Mac uyuyunca durdur"), L("Çantada ısınmasın: uyanınca kendiliğinden devam etmez."),
                           isOn: model.bind({ KeepAwakeSettings.lidStop }, { KeepAwakeSettings.lidStop = $0; changed() }))
@@ -1130,16 +1208,13 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Ekran (bölme + çekim)
+    // MARK: Ekranı böl
 
-    @ViewBuilder private var screenTab: some View {
+    /// Ekranı böl (Pencereler sayfasında); bölme çubuğu Özellikler'den açılıp kapanır
+    @ViewBuilder private var tileCard: some View {
         Card(title: L("Ekranı böl"), icon: "rectangle.split.3x1",
-             isOn: model.bind({ TileSettings.enabled }, { v in
-                 TileSettings.enabled = v
-                 model.onShortcutsChanged()
-             }),
              subtitle: L("⌘< ile pencereleri bölmelere yerleştir")) {
-            if TileSettings.enabled {
+            Group {
                 Row(L("Düzen seçince"), TileSettings.autoFill
                     ? L("Bölmeler bulunduğun ekrandaki en son kullanılan pencerelerle kendiliğinden dolar")
                     : L("Hangi pencerenin hangi bölmeye gideceğini sen seçersin")) {
@@ -1160,23 +1235,21 @@ struct SettingsView: View {
                     .labelsHidden()
                     .frame(width: 250)
                 }
-                ToggleRow(L("Sürükleyince üstte bölme çubuğu"),
-                          L("Pencereyi başlığından tutup sürükleyince ekranın üst ortasında küçük bir çıkıntı belirir. Oraya götür, düzen ve bölmeyi seç, bırak: pencere oraya yerleşir (Windows'taki gibi)."),
-                          isOn: model.bind({ SnapBarSettings.enabled }, { SnapBarSettings.enabled = $0 }))
                 Row(L("Pencere arası boşluk"), "\(Int(TileSettings.gap)) pt") {
                     Slider(value: model.bind({ TileSettings.gap }, { TileSettings.gap = $0 }), in: 0...24, step: 2)
                         .frame(width: 200)
                 }
             }
         }
+    }
 
+    // MARK: Ekran (çekim + monitörler)
+
+    @ViewBuilder private var screenTab: some View {
+        if FeatureID.capture.isOn {
         Card(title: L("Ekran görüntüsü ve kayıt"), icon: "camera.viewfinder",
-             isOn: model.bind({ CaptureSettings.enabled }, { v in
-                 CaptureSettings.enabled = v
-                 model.onShortcutsChanged()
-             }),
              subtitle: L("⌘⇧3 · ⌘⇧4 · ⌘⇧5 · ⌘⇧6")) {
-            if CaptureSettings.enabled {
+            Group {
                 captureRow(.screen, key: "⌘⇧3", title: L("Bu monitörün görüntüsü"), detail: L("Sadece farenin olduğu monitör"),
                            isOn: model.bind({ CaptureSettings.screenKey }, { v in CaptureSettings.screenKey = v; model.onShortcutsChanged() }))
                 captureRow(.area, key: "⌘⇧4", title: L("Ekran alıntısı"), detail: L("Alan seç; Space ile pencere seçimi"),
@@ -1210,7 +1283,6 @@ struct SettingsView: View {
             }
         }
 
-        if CaptureSettings.enabled {
             Card(title: L("Video kaydı"), icon: "record.circle", subtitle: L("Kare hızı, biçim, kalite, ses")) {
                 Row(L("Kare hızı"), nil) {
                     Picker("", selection: model.bind({ CaptureSettings.fps }, { CaptureSettings.fps = $0 })) {
@@ -1249,7 +1321,7 @@ struct SettingsView: View {
                           isOn: model.bind({ CaptureSettings.showCursor }, { CaptureSettings.showCursor = $0 }))
             }
         }
-        monitorsCard
+        if FeatureID.monitors.isOn { monitorsCard }
     }
 
     private func captureRow(_ kind: CaptureKind, key: String, title: String, detail: String, isOn: Binding<Bool>) -> some View {
@@ -1351,13 +1423,13 @@ struct SettingsView: View {
                               detail: L("Pencere önizlemeleri, ekran görüntüsü ve ekran kaydı için. İzni verdikten sonra uygulamayı bir kez kapatıp aç."),
                               granted: sc) { SettingsModel.open("Privacy_ScreenCapture") }
             }
-            if FileSearchSettings.enabled {
+            if FeatureID.fileSearch.isOn {
                 Divider().opacity(0.4)
                 PermissionRow(title: L("Tam Disk Erişimi"),
                               detail: L("İsteğe bağlı · tüm diskte arama"),
                               granted: OnboardingModel.hasFullDiskAccess) { SettingsModel.open("Privacy_AllFiles") }
             }
-            if !needAX && !needSC && !FileSearchSettings.enabled {
+            if !needAX && !needSC && !FeatureID.fileSearch.isOn {
                 Text(L("Bir özelliği açarsan gerektirdiği izin burada görünür."))
                     .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.6))
             }
@@ -1791,42 +1863,42 @@ struct SettingsView: View {
 
 // MARK: - Parçalar
 
-/// Açılır kapanır kart. isOn verilirse başlıkta özelliğin ana aç/kapa düğmesi olur;
-/// kapalıyken ayrıntılar gizlenir. Açık/kapalı durumu oturum boyunca hatırlanır.
-enum CardMemory { static var open = Set<String>() }
+/// Açılır kapanır kart. isOn verilirse başlıkta kendi aç/kapa düğmesi olur (alt seçenekler, ör. ekolayzırın
+/// bu cihaz için açık olması); kapalıyken ayrıntılar gizlenir. Özelliklerin kendisi Ayarlar › Özellikler'de açılıp
+/// kapanır, kartları yalnız açıkken görünür. info verilirse başlıkta ipuçlu küçük bir bilgi simgesi çıkar.
+/// İçi boş kart (EmptyView) açılmaz. Açık/kapalı durumu oturum boyunca hatırlanır.
+enum CardMemory {
+    static var open = Set<String>()
+    /// Kartın kaydırma kimliği (Özellikler ve aramadan gelince)
+    static func anchor(_ title: String) -> String { "card." + title }
+}
 
 struct Card<Content: View>: View {
     let title: String
     let icon: String
     let isOn: Binding<Bool>?
     let subtitle: String?
-    /// true: ana özelliğin kartı; kapalıyken hiç görünmez, aç/kapa Özellikler'de.
-    /// false: başlıkta kendi düğmesi var (alt ve hızlı özellikler).
-    let hidesWhenOff: Bool
+    let info: String?
     let content: Content
     @State private var expanded: Bool
 
     init(title: String, icon: String, isOn: Binding<Bool>? = nil, subtitle: String? = nil,
-         hidesWhenOff: Bool = false, startOpen: Bool = false, @ViewBuilder content: () -> Content) {
+         info: String? = nil, startOpen: Bool = false, @ViewBuilder content: () -> Content) {
         self.title = title
         self.icon = icon
         self.isOn = isOn
         self.subtitle = subtitle
-        self.hidesWhenOff = hidesWhenOff
+        self.info = info
         self.content = content()
         let remembered = CardMemory.open.contains(title)
         _expanded = State(initialValue: remembered || (startOpen && !CardMemory.open.contains("-" + title)))
     }
 
     private var enabled: Bool { isOn?.wrappedValue ?? true }
-    private var showsBody: Bool { expanded && enabled }
+    private var hasBody: Bool { Content.self != EmptyView.self }
+    private var showsBody: Bool { expanded && enabled && hasBody }
 
     var body: some View {
-        // Ana özellik kapalıysa kart hiç görünmez (aç/kapa Ayarlar › Özellikler'de)
-        if enabled || !hidesWhenOff { card }
-    }
-
-    private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             if showsBody {
@@ -1841,6 +1913,7 @@ struct Card<Content: View>: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.06)))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.10), lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .id(CardMemory.anchor(title))
     }
 
     private var header: some View {
@@ -1857,18 +1930,21 @@ struct Card<Content: View>: View {
                     Text(subtitle).font(.system(size: 11)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
                 }
             }
+            if let info { InfoTip(text: info) }
             Spacer(minLength: 8)
-            if let isOn, !hidesWhenOff { BrandToggle(isOn: isOn) }
-            Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.white.opacity(enabled ? 0.45 : 0.15))
-                .rotationEffect(.degrees(showsBody ? 90 : 0))
+            if let isOn { BrandToggle(isOn: isOn) }
+            if hasBody {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white.opacity(enabled ? 0.45 : 0.15))
+                    .rotationEffect(.degrees(showsBody ? 90 : 0))
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .contentShape(Rectangle())
         .onTapGesture {
-            guard enabled else { return }
+            guard enabled, hasBody else { return }
             withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
             if expanded {
                 CardMemory.open.insert(title); CardMemory.open.remove("-" + title)
@@ -1876,6 +1952,18 @@ struct Card<Content: View>: View {
                 CardMemory.open.remove(title); CardMemory.open.insert("-" + title)
             }
         }
+    }
+}
+
+/// Açıklama yerine küçük bir bilgi simgesi: üstüne gelince metin ipucu olarak çıkar
+struct InfoTip: View {
+    let text: String
+
+    var body: some View {
+        Image(systemName: "info.circle")
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(.white.opacity(0.45))
+            .help(text)
     }
 }
 

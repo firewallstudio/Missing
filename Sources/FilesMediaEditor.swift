@@ -1686,7 +1686,7 @@ struct FilesMediaProgressCard: View {
                         .lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 0)
-                Text("%\(pct)").font(.system(size: 13, weight: .semibold).monospacedDigit())
+                Text(LPercent(pct)).font(.system(size: 13, weight: .semibold).monospacedDigit())
                     .foregroundStyle(p.theme == .missing ? Brand.red : p.accent)
             }
             bar

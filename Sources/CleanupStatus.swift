@@ -223,7 +223,7 @@ struct CleanupStatusView: View {
 
     static func percent(_ v: Double?) -> String {
         guard let v, v.isFinite, v >= 0 else { return "—" }
-        return String(format: "%.0f%%", v)
+        return LPercent(Int(v.rounded()))
     }
 
     static func rate(_ mbs: Double) -> String {

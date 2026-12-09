@@ -852,7 +852,7 @@ struct CapturePaletteView: View {
 
     private func group(_ title: String, _ actions: [CaptureAction]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased())
+            Text(LUpper(title))
                 .font(.system(size: 9.5, weight: .bold))
                 .tracking(0.8)
                 .foregroundStyle(.white.opacity(0.45))

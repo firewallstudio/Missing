@@ -29,8 +29,9 @@ enum Onboarding {
     static var needsAccessibility: Bool {
         if Profile.allCases.contains(where: { $0.enabled }) { return true }
         if DeviceStore.shared.hotkeyEnabled { return true }
-        if CaptureSettings.enabled || TileSettings.enabled || SnapBarSettings.enabled { return true }
+        if CaptureSettings.enabled || TileSettings.enabled || FeatureID.snapBar.isOn { return true }
         if FileSearchSettings.enabled { return true }
+        if FeatureID.finderDock.isOn { return true }   // Dock'taki Finder tıklamasını yakalar
         return DockDragSettings.enabled || FinderMouseNav.enabled
     }
 

@@ -2,6 +2,19 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.6.0
+
+- External displays: remove inputs you never use and add an input the display didn't report (for example USB-C)
+- A volume slider for each external display in the menu bar panel; per display choose Automatic, Always show or Don't show
+- The equalizer and the volume leveler remember their settings for each output device, and can copy the setting from another device
+- Cleanup › Memory shows live which apps use the most memory and can quit them, with Force Quit… if an app doesn't close
+- The menu bar panel is customizable in Settings › Menu Bar: turn sections on or off and reorder them, pick the quick tiles and their order, show all sound devices or only the ones you select
+- Quick tiles show only their name, without a description
+- Every feature has its own switch in Settings › Features; a feature you turn off leaves nothing behind in Settings, the menu bar panel or the Shortcuts page
+- New Settings categories: Quick Features is gone, the equalizer and the leveler are under Sound, and there's a new Finder & Dock page; a search field finds features and settings
+- The Shortcuts page lists every shortcut of the features you have on, with animations
+- The README is rewritten from scratch, with new animations
+
 ## 4.5.3
 
 - The Have you tried this too? card on the About page now shows Missing Sound's own logo

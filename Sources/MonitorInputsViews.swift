@@ -64,13 +64,12 @@ struct SettingsMonitorRow: View {
                 Text("\(Int(bright.wrappedValue))").font(.system(size: 11, design: .monospaced)).frame(width: 30, alignment: .trailing)
             }
             .disabled(!d.ddc)
-            if d.volumeSupported {
+            if monitors.showsVolume(d) {
                 HStack(spacing: 10) {
                     Image(systemName: "speaker.wave.2.fill").frame(width: 18).foregroundStyle(.white.opacity(0.7))
                     Slider(value: vol, in: 0...100)
                     Text("\(Int(vol.wrappedValue))").font(.system(size: 11, design: .monospaced)).frame(width: 30, alignment: .trailing)
                 }
-                .disabled(!d.ddc)
             }
             if d.ddc {
                 Divider().opacity(0.3).padding(.vertical, 2)
@@ -143,9 +142,16 @@ struct MonitorInputsSection: View {
                 Menu {
                     Button(L("Yeniden tanımla")) { model.identify(display) }
                     Menu(L("Bu Mac bu girişte")) {
-                        ForEach(p.inputs) { i in
+                        ForEach(p.listedInputs) { i in
                             Button { model.setMacInput(key, value: i.value) } label: {
                                 if i.value == mac { Label(i.name, systemImage: "checkmark") } else { Text(i.name) }
+                            }
+                        }
+                    }
+                    Menu(L("Ses kaydırıcısı")) {
+                        ForEach(MonitorVolumeMode.allCases, id: \.self) { m in
+                            Button { model.setVolumeMode(key, m) } label: {
+                                if p.volume == m { Label(volumeModeTitle(m), systemImage: "checkmark") } else { Text(volumeModeTitle(m)) }
                             }
                         }
                     }
@@ -161,10 +167,56 @@ struct MonitorInputsSection: View {
                 .foregroundStyle(.white.opacity(0.6))
                 .help(L("Girişler"))
             }
-            ForEach(p.inputs) { input in
+            ForEach(p.listedInputs) { input in
                 inputRow(input, key: key, isMac: input.value == mac, mac: mac, current: current, busy: flow != nil)
                 if let q = question(for: input, isMac: input.value == mac, flow: flow) { q }
             }
+            addMenu(p, key: key)
+        }
+    }
+
+    private func volumeModeTitle(_ m: MonitorVolumeMode) -> String {
+        switch m {
+        case .auto: return L("Otomatik")
+        case .show: return L("Hep göster")
+        case .hide: return L("Gösterme")
+        }
+    }
+
+    /// "Giriş ekle": kaldırılanlar, sonra profilde olmayan yaygın girişler, geri kalanı "Diğer" altında
+    @ViewBuilder private func addMenu(_ p: MonitorProfile, key: MonitorKey) -> some View {
+        let removed = p.removedInputs
+        let common = p.missing(from: InputCatalog.common)
+        let others = p.missing(from: InputCatalog.others)
+        if !removed.isEmpty || !common.isEmpty || !others.isEmpty {
+            Menu {
+                ForEach(removed) { i in
+                    Button { model.add(key, value: i.value) } label: { Label(i.name, systemImage: i.kind.symbol) }
+                }
+                if !removed.isEmpty, !common.isEmpty || !others.isEmpty { Divider() }
+                ForEach(common, id: \.self) { v in
+                    Button { model.add(key, value: v) } label: {
+                        Label(InputCatalog.displayName(v), systemImage: InputCatalog.describe(v).kind.symbol)
+                    }
+                }
+                if !others.isEmpty {
+                    Menu(L("Diğer")) {
+                        ForEach(others, id: \.self) { v in
+                            Button(InputCatalog.displayName(v)) { model.add(key, value: v) }
+                        }
+                    }
+                }
+            } label: {
+                Label(L("Giriş ekle"), systemImage: "plus.circle").font(.system(size: 12))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .tint(.white.opacity(0.6))
+            .foregroundStyle(.white.opacity(0.6))
+            .padding(.leading, 16)
+            .padding(.top, 2)
+            .help(L("Monitörde olan ama listede olmayan bir girişi ekler"))
         }
     }
 
@@ -180,11 +232,10 @@ struct MonitorInputsSection: View {
             Image(systemName: input.kind.symbol)
                 .font(.system(size: 12))
                 .frame(width: 20)
-                .foregroundStyle(.white.opacity(input.hidden ? 0.35 : 0.75))
+                .foregroundStyle(.white.opacity(0.75))
             InputNameField(name: input.customName ?? "", placeholder: InputCatalog.displayName(input.value)) {
                 model.rename(key, value: input.value, to: $0)
             }
-            .opacity(input.hidden ? 0.45 : 1)
             if isMac {
                 Text(L("Bu Mac"))
                     .font(.system(size: 10, weight: .semibold))
@@ -194,17 +245,18 @@ struct MonitorInputsSection: View {
             }
             Spacer(minLength: 4)
             testMark(input.test)
-            // Bu Mac'in girişi gizlenemez (panelden geri dönmenin yolu)
-            Button { model.setHidden(key, value: input.value, hidden: !input.hidden) } label: {
-                Image(systemName: input.hidden ? "eye.slash" : "eye")
+            // Bu Mac'in girişi kaldırılamaz (panelden geri dönmenin yolu)
+            Button { model.remove(key, value: input.value) } label: {
+                Image(systemName: "minus.circle")
                     .font(.system(size: 12))
                     .frame(width: 22, height: 20)
-                    .foregroundStyle(.white.opacity(input.hidden ? 0.4 : 0.7))
+                    .foregroundStyle(.white.opacity(0.7))
             }
             .buttonStyle(.borderless)
+            .disabled(busy)
             .opacity(isMac ? 0 : 1)
             .allowsHitTesting(!isMac)
-            .help(input.hidden ? L("Menüde göster") : L("Menüde gizle"))
+            .help(isMac ? "" : L("Girişi kaldır"))
             ZStack(alignment: .trailing) {
                 // Aynı genişlik: satırlar hizalı kalsın
                 Button(L("Geri dön")) {}.controlSize(.small).hidden()
@@ -353,7 +405,7 @@ struct PanelMonitorSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(L("Harici monitörler").uppercased(with: Locale.current))
+            Text(LUpper(L("Harici monitörler")))
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(.white.opacity(0.45))
                 .padding(.leading, 4)
@@ -374,13 +426,21 @@ struct PanelMonitorRow: View {
         let d = display, id = d.id
         let bright = Binding<Double>(get: { monitors.displays.first { $0.id == id }?.brightness ?? 0 },
                                      set: { monitors.setBrightness($0, for: id) })
+        let vol = Binding<Double>(get: { monitors.displays.first { $0.id == id }?.volume ?? 0 },
+                                  set: { monitors.setVolume($0, for: id) })
         VStack(alignment: .leading, spacing: 4) {
             Text(d.ddc ? d.name : L("%@ · desteklemiyor", d.name)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
             HStack(spacing: 8) {
-                Image(systemName: "sun.max.fill").font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
+                Image(systemName: "sun.max.fill").font(.system(size: 11)).frame(width: 16).foregroundStyle(.white.opacity(0.6))
                 Slider(value: bright, in: 0...100).tint(Brand.red)
             }
             .disabled(!d.ddc)
+            if monitors.showsVolume(d) {
+                HStack(spacing: 8) {
+                    Image(systemName: "speaker.wave.2.fill").font(.system(size: 11)).frame(width: 16).foregroundStyle(.white.opacity(0.6))
+                    Slider(value: vol, in: 0...100).tint(Brand.red)
+                }
+            }
             if d.ddc, let p = monitors.inputs.profile(for: d.key) {
                 inputChips(p)
             }
@@ -390,7 +450,7 @@ struct PanelMonitorRow: View {
     @ViewBuilder private func inputChips(_ p: MonitorProfile) -> some View {
         // Vurgulanan: monitörün şu anki girişi (okunan ya da az önce seçilen); bilinmiyorsa hiçbiri
         let current = monitors.displays.first { $0.id == display.id }?.currentInput
-        let visible = p.visibleInputs
+        let visible = p.panelInputs
         if visible.contains(where: { $0.value != current }) {
             let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: min(visible.count, 3))
             LazyVGrid(columns: columns, spacing: 4) {

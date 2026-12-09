@@ -51,6 +51,7 @@ struct CleanupTab: View {
     @ViewBuilder private var sectionContent: some View {
         switch controller.section {
         case .status: CleanupStatusView(model: controller.status)
+        case .memory: CleanupMemoryView(model: controller.memory, env: controller.env)
         case .clean: CleanupCleanView(model: controller.clean, controller: controller)
         case .uninstall: CleanupUninstallView(model: controller.uninstall, controller: controller)
         case .analyze: CleanupAnalyzeView(model: controller.analyze, controller: controller)
@@ -59,33 +60,48 @@ struct CleanupTab: View {
         }
     }
 
+    /// Bölüm seçici: içeriğe göre genişleyen düğmeler, aralarında eşit boşluk. Simge yalnız seçili
+    /// düğmede (yedi bölüm Ayarlar genişliğine iki dilde de rahat sığsın); yazının yeri kalın
+    /// hâline göre ayrılır, seçim değişince yazılar kaymaz.
     private var switcher: some View {
-        HStack(spacing: 2) {
-            ForEach(CleanupSection.allCases) { s in
-                let selected = controller.section == s
-                Button { controller.section = s } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: s.icon).font(.system(size: 11, weight: .semibold))
-                        Text(s.shortTitle).font(.system(size: 12, weight: selected ? .semibold : .regular)).lineLimit(1)
-                        if controller.operation?.section == s && !selected {
-                            Circle().fill(Brand.red).frame(width: 5, height: 5)
-                        }
-                    }
-                    .foregroundStyle(.white.opacity(selected ? 1 : 0.75))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? Brand.red.opacity(0.85) : .clear))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(s.title)
-                .accessibilityLabel(s.title)
-                .accessibilityAddTraits(selected ? .isSelected : [])
+        HStack(spacing: 0) {
+            ForEach(Array(CleanupSection.allCases.enumerated()), id: \.element) { i, s in
+                if i > 0 { Spacer(minLength: 4) }
+                pill(s)
             }
         }
         .padding(3)
         .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.white.opacity(0.06)))
         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.white.opacity(0.10), lineWidth: 1))
+    }
+
+    private func pill(_ s: CleanupSection) -> some View {
+        let selected = controller.section == s
+        return Button { controller.section = s } label: {
+            HStack(spacing: 4) {
+                if selected {
+                    Image(systemName: s.icon).font(.system(size: 10.5, weight: .semibold))
+                }
+                ZStack {
+                    Text(s.shortTitle).font(.system(size: 12, weight: .semibold)).hidden()
+                    Text(s.shortTitle).font(.system(size: 12, weight: selected ? .semibold : .regular))
+                }
+                .lineLimit(1)
+                .fixedSize()
+                if controller.operation?.section == s && !selected {
+                    Circle().fill(Brand.red).frame(width: 5, height: 5)
+                }
+            }
+            .foregroundStyle(.white.opacity(selected ? 1 : 0.75))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? Brand.red.opacity(0.85) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(s.title)
+        .accessibilityLabel(s.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var footer: some View {

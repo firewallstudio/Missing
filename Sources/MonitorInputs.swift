@@ -356,6 +356,10 @@ enum InputCatalog {
 
     /// Yetenek dizesi yoksa ya da işe yaramazsa: tahmini liste
     static let fallback: [Int] = [0x0F, 0x10, 0x11, 0x12, 0x1B]
+
+    /// "Giriş ekle" menüsü: yaygın girişler önce, tablodaki geri kalanlar "Diğer" altında
+    static let common: [Int] = fallback
+    static let others: [Int] = Array(0x01...0x0E)
 }
 
 /// Girişi değiştirme yöntemi (monitör başına saklanır)
@@ -444,7 +448,11 @@ struct MonitorInput: Codable, Equatable, Identifiable {
     var kind: InputKind
     var defaultName: String
     var customName: String?
-    var hidden = false
+    /// Kullanıcı kaldırdı: Ayarlar'daki listede ve panelde yok; "Giriş ekle" ile geri gelir.
+    /// (Sürüm 2'deki "hidden" alanı buraya okunur.)
+    var removed = false
+    /// Monitör bildirmedi, kullanıcı "Giriş ekle" ile ekledi: yeniden tanımlarken korunur, kaldırılınca silinir
+    var manual = false
     var test: InputTest = .untested
 
     var id: Int { value }
@@ -465,7 +473,7 @@ struct MonitorInput: Codable, Equatable, Identifiable {
         defaultName = d.name
     }
 
-    private enum K: String, CodingKey { case value, kind, defaultName, customName, hidden, test }
+    private enum K: String, CodingKey { case value, kind, defaultName, customName, removed, manual, test, hidden }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         let v = try c.decode(Int.self, forKey: .value)
@@ -473,7 +481,9 @@ struct MonitorInput: Codable, Equatable, Identifiable {
         if let k = try? c.decodeIfPresent(String.self, forKey: .kind), let kk = InputKind(rawValue: k) { kind = kk }
         if let n = try? c.decodeIfPresent(String.self, forKey: .defaultName) { defaultName = n }
         customName = try? c.decodeIfPresent(String.self, forKey: .customName)
-        hidden = (try? c.decodeIfPresent(Bool.self, forKey: .hidden)) ?? false
+        removed = (try? c.decodeIfPresent(Bool.self, forKey: .removed))
+            ?? (try? c.decodeIfPresent(Bool.self, forKey: .hidden)) ?? false
+        manual = (try? c.decodeIfPresent(Bool.self, forKey: .manual)) ?? false
         if let t = try? c.decodeIfPresent(String.self, forKey: .test), let tt = InputTest(rawValue: t) { test = tt }
     }
     func encode(to encoder: Encoder) throws {
@@ -482,14 +492,21 @@ struct MonitorInput: Codable, Equatable, Identifiable {
         try c.encode(kind.rawValue, forKey: .kind)
         try c.encode(defaultName, forKey: .defaultName)
         try c.encodeIfPresent(customName, forKey: .customName)
-        try c.encode(hidden, forKey: .hidden)
+        try c.encode(removed, forKey: .removed)
+        try c.encode(manual, forKey: .manual)
         try c.encode(test.rawValue, forKey: .test)
     }
 }
 
+/// Ses kaydırıcısı: otomatik (monitör sesi okunabiliyorsa), hep göster, gösterme
+enum MonitorVolumeMode: String, Codable, CaseIterable {
+    case auto, show, hide
+}
+
 struct MonitorProfile: Codable, Equatable {
     /// 2 (4.5.1): Mac'in kendi girişi bir denemeyle "çalışmadı" ve gizli olarak kalmış olabilir; yüklerken onarılır
-    static let currentVersion = 2
+    /// 3: "gizli" girişler artık "kaldırılmış" (MonitorInput.removed); ses kaydırıcısı seçimi (volume)
+    static let currentVersion = 3
     static let capabilitiesCap = 2048
 
     var version = MonitorProfile.currentVersion
@@ -505,6 +522,7 @@ struct MonitorProfile: Codable, Equatable {
     var estimated = false
     /// Destek için: ham yetenek dizesi (kısaltılmış)
     var capabilities: String?
+    var volume: MonitorVolumeMode = .auto
 
     init(name: String, method: InputMethod, inputs: [MonitorInput], macInput: Int?, identifiedAt: Date,
          estimated: Bool, capabilities: String?) {
@@ -517,7 +535,7 @@ struct MonitorProfile: Codable, Equatable {
         self.capabilities = capabilities.map { String($0.prefix(MonitorProfile.capabilitiesCap)) }
     }
 
-    private enum K: String, CodingKey { case version, name, method, triedMethods, inputs, macInput, identifiedAt, estimated, capabilities }
+    private enum K: String, CodingKey { case version, name, method, triedMethods, inputs, macInput, identifiedAt, estimated, capabilities, volume }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         version = (try? c.decodeIfPresent(Int.self, forKey: .version)) ?? 1
@@ -530,6 +548,7 @@ struct MonitorProfile: Codable, Equatable {
         identifiedAt = (try? c.decodeIfPresent(Date.self, forKey: .identifiedAt)) ?? Date(timeIntervalSince1970: 0)
         estimated = (try? c.decodeIfPresent(Bool.self, forKey: .estimated)) ?? false
         capabilities = try? c.decodeIfPresent(String.self, forKey: .capabilities)
+        if let v = try? c.decodeIfPresent(String.self, forKey: .volume), let vv = MonitorVolumeMode(rawValue: v) { volume = vv }
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: K.self)
@@ -542,15 +561,51 @@ struct MonitorProfile: Codable, Equatable {
         try c.encode(identifiedAt, forKey: .identifiedAt)
         try c.encode(estimated, forKey: .estimated)
         try c.encodeIfPresent(capabilities, forKey: .capabilities)
+        try c.encode(volume.rawValue, forKey: .volume)
     }
 
-    var visibleInputs: [MonitorInput] { inputs.filter { !$0.hidden } }
+    /// Ayarlar'daki liste: kaldırılmamış girişler
+    var listedInputs: [MonitorInput] { inputs.filter { !$0.removed } }
+    /// Paneldeki düğmeler: kaldırılmamış ve denenip çalışmadığı görülmemiş girişler (Bu Mac'inki hep var)
+    var panelInputs: [MonitorInput] { inputs.filter { !$0.removed && ($0.test != .fails || $0.value == macInput) } }
+    /// "Giriş ekle": monitörün bildirdiği ama kaldırılmış girişler
+    var removedInputs: [MonitorInput] { inputs.filter(\.removed) }
+    /// "Giriş ekle": profilde hiç olmayan tablo girişleri
+    func missing(from catalog: [Int]) -> [Int] { catalog.filter { v in !inputs.contains { $0.value == v } } }
+
+    /// Kaldır. Bu Mac'in girişi kaldırılamaz. Elle eklenen silinir (yeniden "Giriş ekle"de çıkar);
+    /// monitörün bildirdiği işaretlenir (yeniden tanımlayınca geri gelmesin).
+    mutating func remove(_ value: Int) -> Bool {
+        guard value != macInput, let i = inputs.firstIndex(where: { $0.value == value }), !inputs[i].removed else { return false }
+        if inputs[i].manual { inputs.remove(at: i) } else { inputs[i].removed = true }
+        return true
+    }
+
+    /// Ekle: kaldırılmış olanı geri getir ya da yeni (denenmemiş) giriş ekle
+    mutating func add(_ value: Int) -> Bool {
+        if let i = inputs.firstIndex(where: { $0.value == value }) {
+            guard inputs[i].removed else { return false }
+            inputs[i].removed = false
+            return true
+        }
+        guard (1...0xFF).contains(value) else { return false }
+        var input = MonitorInput(value: value)
+        input.manual = true
+        inputs.append(input)
+        return true
+    }
+
+    /// Bu Mac'in girişi listede kalır
+    mutating func keepMacInput() {
+        guard let m = macInput, let i = inputs.firstIndex(where: { $0.value == m }) else { return }
+        inputs[i].removed = false
+    }
 
     /// Mac'in kendi girişi hiçbir zaman "çalışmadı" / gizli kalmaz (4.5.0'daki hata bunu yapabiliyordu)
     mutating func repairMacInput() -> Bool {
         guard let m = macInput, let i = inputs.firstIndex(where: { $0.value == m }), inputs[i].test == .fails else { return false }
         inputs[i].test = .untested
-        inputs[i].hidden = false
+        inputs[i].removed = false
         return true
     }
 
@@ -558,6 +613,8 @@ struct MonitorProfile: Codable, Equatable {
     mutating func migrate() -> Bool {
         guard version < MonitorProfile.currentVersion else { return false }
         _ = repairMacInput()
+        // 2 → 3: "hidden" MonitorInput çözülürken "removed" olarak okundu; Bu Mac'in girişi yine de listede kalır
+        keepMacInput()
         version = MonitorProfile.currentVersion
         return true
     }
