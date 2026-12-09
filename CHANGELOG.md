@@ -2,6 +2,18 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.8.0
+
+- Layers in the B-roll editor: picture, video and title layers above the main track and audio layers below it; rows open as you add. Move, trim, split and delete items; they snap to edges and to the playhead
+- Every layer has its own volume, mute and hide; the clips' own audio and the transition sounds have their own controls too
+- Slip tool (Y, or drag with ⌥): a shortened clip keeps its place and length while you slide which part of the video it shows. Full length brings a clip back to its whole video in one step
+- Titles: 14 ready-made animated designs (Big title, Stack, Lower third, Typewriter, Neon, Sticker…); pick one, then change its texts, font, size, colours and position
+- Transitions get a sound automatically (whoosh, whip, burn, flash, glitch…); choose another sound or none for each transition
+- Film burn replaces Burn: out-of-focus red and orange light flickering across the frame, like the end of a film roll
+- Files preview: ⌥ + scroll wheel or a pinch zooms pictures and videos toward the pointer; scroll or drag to move around, double-click to go back
+- Files: middle-click (or ⌘-click) a folder in the path bar to open it in a new tab next to the current one
+- Video editor: dragging a clip with ⌥ now slips it; to reorder, drag it by the thin strip at its top
+
 ## 4.7.0
 
 - B-roll video: select pictures and videos in Files, right-click › Create B-roll Video… and Missing edits a short video with transitions, all offline on your Mac

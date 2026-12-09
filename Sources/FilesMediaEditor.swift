@@ -152,6 +152,10 @@ import UniformTypeIdentifiers
     /// İlerleme kartı görünsün mü: kısa (kopyalayarak) yazımlar bir anda biter; kart ancak ~250 ms sonra gelir,
     /// o zamana kadar üst katman saydam kalır (yalnız tıkları tutar)
     @Published var progressShown = false
+    /// Sürükleme aracı: seçim ya da kaydırma (slip)
+    @Published var tool: FilesMediaTool = .select
+    /// B-roll: zaman çizelgesinin bütün satırları için gereken yükseklik (pencere izin verdiği kadarını verir)
+    @Published var timelineContentHeight: CGFloat = 0
     let clock = FilesMediaEditorClock()
     let save = FilesMediaSaveModel()
 
@@ -206,6 +210,8 @@ import UniformTypeIdentifiers
 /// Düzenleyici penceresi: anahtar olur; kısayollar önce buraya gelir (menüdeki ⌘Z / ⌘S / ⌘W'den önce)
 final class FilesMediaEditorWindow: NSWindow {
     var keyHandler: ((NSEvent) -> Bool)?
+    /// Fareye basılmadan önce (metin alanının dışına tıklayınca yazım biter)
+    var mouseDownHandler: ((NSEvent) -> Void)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -217,6 +223,7 @@ final class FilesMediaEditorWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, keyHandler?(event) == true { return }
+        if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) { mouseDownHandler?(event) }
         super.sendEvent(event)
     }
 }
@@ -279,6 +286,16 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         d.editor = self
         return d
     }()
+    /// Yazı galerisi paneli
+    var titlePopover: NSPopover?
+    /// Kaydırma önizlemesi: sahnede gösterilecek kare (en son istenen kazanır)
+    var slipFrameTask: Task<Void, Never>?
+    var slipFrameWanted: (url: URL, seconds: Double, fill: Bool)?
+    /// Oynatıcı öğesi en çok 80 ms'de bir yeniden kurulur (denetçide art arda değişiklik)
+    private var lastRebuild: CFTimeInterval = 0
+    private var rebuildScheduled = false
+    /// Deneme düzeneği: oynatıcı öğesi kaç kez kuruldu
+    private(set) var rebuildCount = 0
 
     init(url: URL, controller: FilesWindowController?, project: MediaEditProject? = nil) {
         self.url = url
@@ -302,10 +319,12 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         window.animationBehavior = .documentWindow
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.keyHandler = { [weak self] e in self?.handleKey(e) ?? false }
+        window.mouseDownHandler = { [weak self] e in self?.mouseDownEndsEditing(e) }
 
         stage.title = window.title
         stage.icon = isBroll ? NSImage(systemSymbolName: "film.stack", accessibilityDescription: nil) : FileIcons.shared.icon(url)
         stage.onSeek = { [weak self] f in self?.seekFraction(f) }
+        stage.overlay.onMove = { [weak self] id, c in self?.moveOnStage(id, to: c) }
         timeline.editor = self
 
         let root = FilesThemedRoot { _ in
@@ -325,7 +344,9 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         state.$muted.sink { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.applyMute() } }
         }.store(in: &bag)
-        state.$selection.sink { [weak self] _ in
+        state.$selection.sink { [weak self] sel in
+            // Aralık seçmeye başlamak katman öğesi seçimini kaldırır (denetçi kapanır): en son seçim geçerli
+            if let sel, sel.duration.seconds > 0.01 { MainActor.assumeIsolated { self?.rangeSelectionStarted() } }
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.timeline.document.needsDisplay = true } }
         }.store(in: &bag)
         state.$selectedID.sink { [weak self] _ in
@@ -505,21 +526,58 @@ final class FilesMediaTickFlag: @unchecked Sendable {
             let d = p.duration
             if sel.start >= d { state.selection = nil } else if sel.end > d { state.selection = CMTimeRange(start: sel.start, end: d) }
         }
-        if let id = state.selectedID, !p.segments.contains(where: { $0.id == id }) { state.selectedID = nil }
+        // Seçim: ana iz parçası ya da katman öğesi (ikisi aynı kimlikte tutulur)
+        if let id = state.selectedID, !p.segments.contains(where: { $0.id == id }), p.item(id) == nil { state.selectedID = nil }
         if stage.renderSize != p.renderSize { stage.renderSize = p.renderSize }   // B-roll: biçim değişebilir
-        if let pl = player {
-            let playing = pl.timeControlStatus != .paused || pl.rate != 0
-            pl.pause()
-            pl.replaceCurrentItem(with: p.makePlayerItem())
-            pl.seek(to: playhead, toleranceBefore: .zero, toleranceAfter: .zero)
-            if playing { pl.play() }
-        }
+        scheduleRebuild()
         window.isDocumentEdited = p.isModified
         state.clock.time = playhead.seconds
         timeline.projectChanged()
         timeline.document.playhead = playhead
+        if p.isBroll {
+            let h = timeline.document.contentHeight
+            if state.timelineContentHeight != h { state.timelineContentHeight = h }
+        }
         refreshStageWave()
         stage.progress = fraction(playhead)
+        updateStageTarget()
+    }
+
+    /// Oynatıcı öğesini yeniden kur (oynatma başı ve oynuyorsa oynatma sürer). Art arda değişiklikte en çok 80 ms'de bir
+    private func scheduleRebuild() {
+        let now = CACurrentMediaTime()
+        let wait = 0.08 - (now - lastRebuild)
+        if wait <= 0 { rebuildPlayerItem(); return }
+        guard !rebuildScheduled else { return }
+        rebuildScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.isClosed, self.rebuildScheduled else { return }   // flushRebuild() önce kurduysa
+                self.rebuildScheduled = false
+                self.rebuildPlayerItem()
+            }
+        }
+    }
+
+    /// Bekleyen yeniden kurulumu hemen yap: oynatmadan, kare adımından ve kaydetmeden önce eski öğe kullanılmasın
+    func flushRebuild() {
+        guard rebuildScheduled else { return }
+        rebuildScheduled = false
+        rebuildPlayerItem()
+    }
+
+    var hasPendingRebuild: Bool { rebuildScheduled }
+
+    private func rebuildPlayerItem() {
+        lastRebuild = CACurrentMediaTime()
+        guard let p = state.project, let pl = player else { return }
+        rebuildCount += 1
+        let playing = pl.timeControlStatus != .paused || pl.rate != 0
+        let at = playing ? clamp(pl.currentTime()) : playhead
+        pl.pause()
+        pl.replaceCurrentItem(with: p.makePlayerItem())
+        pl.seek(to: at, toleranceBefore: .zero, toleranceAfter: .zero)
+        if playing { pl.play() }
     }
 
     private func refreshStageWave() {
@@ -548,8 +606,12 @@ final class FilesMediaTickFlag: @unchecked Sendable {
     private func playbackStatusChanged() {
         guard let pl = player else { return }
         let playing = pl.timeControlStatus != .paused
+        let wasPlaying = state.isPlaying
         if state.isPlaying != playing { state.isPlaying = playing }
-        if playing { startLink() } else { stopLink(); updatePlayheadFromPlayer() }
+        // Duraklatılmışken oynatma başı esastır: oynatıcı yeniden kurulurken (yeni öğe, arama sürüyor) bildirilen
+        // an 0 olabilir; yalnız oynatma durunca oynatıcının anı alınır
+        if playing { startLink() } else { stopLink(); if wasPlaying { updatePlayheadFromPlayer() } }
+        if isBroll { updateStageTarget() }
     }
 
     private func startLink() {
@@ -602,6 +664,7 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         timeline.document.playhead = t
         if follow { timeline.follow(t) }
         stage.progress = fraction(t)
+        if !state.isPlaying, isBroll { updateStageTarget() }
     }
 
     // MARK: İşler (araç şeridi ve kısayollar)
@@ -616,6 +679,7 @@ final class FilesMediaTickFlag: @unchecked Sendable {
             pause()
             return
         }
+        flushRebuild()
         // Sondaysa baştan
         if (p.duration - playhead).seconds < 0.05 { seek(.zero) }
         applyMute()
@@ -648,19 +712,28 @@ final class FilesMediaTickFlag: @unchecked Sendable {
     func step(frames: Int, seconds: Bool) {
         guard let p = state.project else { return }
         if state.isPlaying { pause() }
+        flushRebuild()
         let fd = p.frameDuration.isValid && p.frameDuration > .zero ? p.frameDuration : CMTime(value: 1, timescale: 30)
         let delta = seconds ? CMTime(value: CMTimeValue(frames), timescale: 1) : CMTimeMultiply(fd, multiplier: Int32(frames))
         seek(playhead + delta)
     }
 
+    /// Böl: katman öğesi seçiliyse o öğe, değilse ana iz oynatma başından bölünür
     func split() {
         guard let p = state.project else { return }
+        if let id = state.selectedID, p.item(id) != nil {
+            let rev = p.revision
+            p.splitItem(id, at: playhead)
+            if p.revision == rev { FilesMediaEditor.beep() }
+            return
+        }
         let before = p.segments.count
         p.split(at: playhead)
         if p.segments.count == before { FilesMediaEditor.beep() }
     }
 
-    /// Sil: aralık seçiliyse o kısım çıkar, değilse seçili parça silinir (son parça silinmez)
+    /// Sil: aralık seçiliyse o kısım çıkar, değilse seçili parça / öğe silinir (son parça silinmez). Aralık ile
+    /// katman öğesi seçimi birbirini kaldırır (en son yapılan geçerli), sıra bu yüzden önemsiz
     func deleteSelection() {
         guard let p = state.project else { return }
         if let r = state.selection, state.hasSelection {
@@ -668,6 +741,10 @@ final class FilesMediaTickFlag: @unchecked Sendable {
             p.removeRange(r)
             state.selection = nil
             seek(r.start)
+            return
+        }
+        if let id = state.selectedID, p.item(id) != nil {
+            deleteItem(id)
             return
         }
         if let id = state.selectedID {
@@ -681,8 +758,33 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         FilesMediaEditor.beep()
     }
 
+    /// Sağ tık: tıklanan katman öğesini sil
+    func deleteItem(_ id: UUID) {
+        guard let p = state.project, p.item(id) != nil else { return }
+        p.deleteItems([id])
+        if state.selectedID == id { select(nil) }
+    }
+
+    /// Sağ tık: tıklanan ana iz parçasını sil (seçili aralığa bakılmaz; son parça silinmez)
+    func deleteClip(_ id: UUID) {
+        guard let p = state.project, p.segments.contains(where: { $0.id == id }) else { return }
+        guard p.segments.count > 1 else { FilesMediaEditor.beep(); return }
+        let start = p.start(of: id)
+        p.delete([id])
+        if state.selectedID == id { state.selectedID = nil }
+        if let start { seek(start) }
+    }
+
+    /// Sil düğmesinin ipucu: neyin silineceği
+    var deleteHelp: String {
+        if state.hasSelection { return L("Seçili aralığı çıkar") + "  ⌫" }
+        if let id = state.selectedID, state.project?.item(id) != nil { return L("Seçili öğeyi sil") + "  ⌫" }
+        return L("Seçili parçayı sil") + "  ⌫"
+    }
+
     var canDelete: Bool {
         guard let p = state.project else { return false }
+        if let id = state.selectedID, p.item(id) != nil { return true }
         if state.hasSelection { return true }
         return state.selectedID != nil && p.segments.count > 1
     }
@@ -792,6 +894,7 @@ final class FilesMediaTickFlag: @unchecked Sendable {
     func save(_ mode: MediaSaveMode) {
         guard let p = state.project, saveTask == nil else { return }
         if state.isPlaying { pause() }
+        flushRebuild()
         if case .export = mode { state.progressTitle = L("Dışa aktarılıyor…") } else { state.progressTitle = L("Kaydediliyor…") }
         state.progress = 0
         state.progressShown = false
@@ -897,6 +1000,9 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         loadTask?.cancel()
         insertTask?.cancel()
         stageWaveTask?.cancel()
+        slipFrameTask?.cancel()
+        titlePopover?.close()
+        transitionPopover?.close()
         job?.cancel()
         saveTask?.cancel()
         releaseWork?.cancel()
@@ -937,8 +1043,12 @@ final class FilesMediaTickFlag: @unchecked Sendable {
             if code == 53 && mods.isEmpty { window.performClose(nil); return true }
             return false
         }
-        // Metin alanı odaktaysa (ör. yakınlaştırma kaydırıcısı değil, gerçek bir alan) yazıya dokunma
-        if window.firstResponder is NSText { return false }
+        // Metin alanı odaktaysa kısayollar yazıya gider; Return (tek satırlık alanda) ve Esc yalnız yazımı bitirir
+        switch Self.keyRoute(responder: window.firstResponder, keyCode: code, mods: mods) {
+        case .field: return false
+        case .endEditing: endTextEditing(); return true
+        case .shortcut: break
+        }
 
         switch (mods, code, chars) {
         case ([], 49, _): togglePlay(); return true                          // Space
@@ -950,12 +1060,15 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         case ([], _, "o"): setOut(); return true
         case ([], _, "s"), ([.command], _, "b"): split(); return true
         case ([], 51, _), ([], 117, _): deleteSelection(); return true       // ⌫, ⌦
+        case ([], _, "a"): setTool(.select); return true                     // seçim aracı
+        case ([], _, "y"): setTool(state.tool == .slip ? .select : .slip); return true   // kaydırma aracı
         case ([.command], _, "z"): undo(); return true
         case ([.command, .shift], _, "z"): redo(); return true
         case ([.command], _, "s"): showSave(); return true
         case ([], 53, _):                                                    // Esc
             if state.selection != nil { state.selection = nil }
-            else if state.selectedID != nil { state.selectedID = nil }
+            else if state.selectedID != nil { select(nil) }
+            else if state.tool != .select { setTool(.select) }
             else { window.performClose(nil) }
             return true
         case ([.command], _, "="), ([.command], _, "+"): zoom(by: 0.15); return true
@@ -1003,6 +1116,8 @@ enum FilesMediaEditorLayout {
     var still: CGImage? { didSet { needsDisplay = true } }
     var onSeek: (Double) -> Void = { _ in }
     private let playerLayer = AVPlayerLayer()
+    /// Oynatıcının üstü: kaydırma önizlemesinin karesi, seçili öğenin taşıma çerçevesi
+    let overlay = FilesMediaStageOverlay()
 
     var player: AVPlayer? {
         get { playerLayer.player }
@@ -1016,6 +1131,8 @@ enum FilesMediaEditorLayout {
         playerLayer.videoGravity = .resizeAspect
         playerLayer.backgroundColor = NSColor.clear.cgColor
         layer?.addSublayer(playerLayer)
+        overlay.stage = self
+        addSubview(overlay)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1040,9 +1157,13 @@ enum FilesMediaEditorLayout {
         playerLayer.frame = kind == .video ? videoRect : .zero
         playerLayer.isHidden = kind != .video
         CATransaction.commit()
+        overlay.frame = bounds
+        overlay.needsDisplay = true
     }
 
     func teardown() {
+        overlay.preview = nil
+        overlay.target = nil
         playerLayer.player = nil
         waveform = []
         still = nil
@@ -1155,31 +1276,44 @@ struct FilesMediaEditorView: View {
     @Environment(\.filesPalette) private var p
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            stageArea
-            Rectangle().fill(p.divider).frame(height: 1)
-            Group {
-                if let project = state.project {
-                    FilesMediaToolbar(state: state, project: project, editor: editor)
-                } else {
-                    FilesMediaToolbarPlaceholder()
-                }
-            }
-            .frame(height: FilesMediaToolbar.height(p.theme))
-            Rectangle().fill(p.divider).frame(height: 1)
-            if let project = state.project, project.isBroll {
-                FilesBrollBar(state: state, project: project, editor: editor)
-                    .frame(height: FilesBrollBar.height)
+        GeometryReader { g in
+            VStack(spacing: 0) {
+                header
+                stageArea
                 Rectangle().fill(p.divider).frame(height: 1)
+                Group {
+                    if let project = state.project {
+                        FilesMediaToolbar(state: state, project: project, editor: editor)
+                    } else {
+                        FilesMediaToolbarPlaceholder()
+                    }
+                }
+                .frame(height: FilesMediaToolbar.height(p.theme))
+                Rectangle().fill(p.divider).frame(height: 1)
+                if let project = state.project, project.isBroll {
+                    FilesBrollBar(state: state, project: project, editor: editor)
+                        .frame(height: FilesBrollBar.height)
+                    Rectangle().fill(p.divider).frame(height: 1)
+                }
+                FilesMediaTimelineRepresentable(view: editor.timeline)
+                    .frame(height: timelineHeight(total: g.size.height))
+                    .background(timelineBackground)
             }
-            FilesMediaTimelineRepresentable(view: editor.timeline)
-                .frame(height: FilesMediaEditorLayout.timelineHeight)
-                .background(timelineBackground)
         }
         .foregroundStyle(p.fg)
         .background(windowBackground)
         .overlay { overlay }
+    }
+
+    /// Sıradan düzenleyicide sabit. B-roll'da satırlar kadar, ama sahneye en az yerin %40'ı (en az 150) kalır;
+    /// sığmayan satırlar dikey kayar. Yalnız katman sayısıyla değişir (oynatırken sabit)
+    private func timelineHeight(total: CGFloat) -> CGFloat {
+        guard state.project?.isBroll == true else { return FilesMediaEditorLayout.timelineHeight }
+        let fixed = FilesMediaEditorLayout.headerHeight(p.theme) + FilesMediaToolbar.height(p.theme) + FilesBrollBar.height + 3
+        let avail = max(0, total - fixed)
+        let stageMin = max(150, avail * 0.4)
+        let content = max(state.timelineContentHeight, FilesMediaEditorLayout.timelineHeight)
+        return max(120, min(content, avail - stageMin)).rounded()
     }
 
     // MARK: Zeminler
@@ -1258,18 +1392,24 @@ struct FilesMediaEditorView: View {
     // MARK: Sahne
 
     private var stageArea: some View {
-        ZStack {
-            stageBackground
-            FilesMediaStageRepresentable(view: editor.stage)
-            if state.project == nil {
-                VStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text(L("Yükleniyor…")).font(.system(size: 12)).foregroundStyle(p.secondary)
+        HStack(spacing: 0) {
+            ZStack {
+                stageBackground
+                FilesMediaStageRepresentable(view: editor.stage)
+                if state.project == nil {
+                    VStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(L("Yükleniyor…")).font(.system(size: 12)).foregroundStyle(p.secondary)
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            // B-roll: seçili katman öğesinin ayarları sahnenin yanında (resmi kapatmaz)
+            if let project = state.project, project.isBroll {
+                FilesBrollInspectorSlot(state: state, project: project, editor: editor)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
     }
 
     // MARK: Üst katman
@@ -1371,9 +1511,9 @@ struct FilesMediaToolbar: View {
         let add = (3..<5).reduce(CGFloat(0)) { $0 + buttonWidth(level == .full ? labels[$1] : nil, t) }
         let icon = buttonWidth(nil, t)
         let fixed = icon /* oynat */ + timeWidth(total: total, compact: compact) + 2 * icon /* geri al / yinele */ + icon /* ses */
-            + zoomWidth(level) + saveWidth(t)
-        // 16 öğe arası 4, 4 ayraç (1 + iki yanda pay), Spacer en az 4, kenar payı 2 × 16
-        let gaps: CGFloat = 4 * 16 + 4 * (1 + 2 * separatorPad(level)) + 4 + 32
+            + zoomWidth(level) + saveWidth(t) + icon /* kaydırma aracı */
+        // 17 öğe arası 4, 4 ayraç (1 + iki yanda pay), Spacer en az 4, kenar payı 2 × 16
+        let gaps: CGFloat = 4 * 17 + 4 * (1 + 2 * separatorPad(level)) + 4 + 32
         return edit + add + fixed + gaps
     }
 
@@ -1400,9 +1540,14 @@ struct FilesMediaToolbar: View {
             separator
             tool("scissors", level == .compact ? nil : labels[0], L("Oynatma başından böl") + "  S", enabled: true) { editor.split() }
             tool("trash", level == .compact ? nil : labels[1],
-                 state.hasSelection ? L("Seçili aralığı çıkar") + "  ⌫" : L("Seçili parçayı sil") + "  ⌫",
+                 editor.deleteHelp,
                  enabled: editor.canDelete) { editor.deleteSelection() }
             tool("crop", level == .compact ? nil : labels[2], L("Yalnız seçili aralık kalsın"), enabled: state.hasSelection) { editor.keepSelection() }
+            // Kaydırma aracı: aç / kapa (kapalıyken seçim aracı; A ve Esc de seçime döner)
+            toolToggle(FilesMediaEditor.slipSymbol, on: state.tool == .slip,
+                       L("Kaydırma aracı: parça yerinde ve aynı uzunlukta kalır, sürükleyince videonun hangi kısmı görünecekse o kayar. ⌥ ile sürüklemek de olur") + "  Y") {
+                editor.setTool(state.tool == .slip ? .select : .slip)
+            }
             separator
             tool("text.insert", level == .full ? labels[3] : nil, editor.isBroll ? L("Başa görsel ya da video ekle") : L("Başa ses ya da video ekle"), enabled: true) { editor.addClip(atStart: true) }
             tool("text.append", level == .full ? labels[4] : nil, editor.isBroll ? L("Sona görsel ya da video ekle") : L("Sona ses ya da video ekle"), enabled: true) { editor.addClip(atStart: false) }
@@ -1453,6 +1598,18 @@ struct FilesMediaToolbar: View {
         .frame(width: Self.zoomWidth(level))
     }
 
+    /// Araç seçimi: seçili olan vurgulu
+    private func toolToggle(_ symbol: String, on: Bool, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 12.5, weight: .medium)).frame(width: 15)
+                .foregroundStyle(on ? Color(nsColor: p.brollInk) : p.fg.opacity(0.9))
+        }
+        .buttonStyle(FilesMediaToolButtonStyle(p: p, iconOnly: true, selected: on))
+        .help(help)
+        .accessibilityLabel(help)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
     private func tool(_ symbol: String, _ label: String?, _ help: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
@@ -1490,15 +1647,18 @@ private struct FilesMediaTimeLabel: View {
 struct FilesMediaToolButtonStyle: ButtonStyle {
     let p: FilesPalette
     var iconOnly = false
+    /// Seçili araç: vurgu renginde zemin ve kenar
+    var selected = false
 
     func makeBody(configuration: Configuration) -> some View {
-        ToolBody(configuration: configuration, p: p, iconOnly: iconOnly)
+        ToolBody(configuration: configuration, p: p, iconOnly: iconOnly, selected: selected)
     }
 
     private struct ToolBody: View {
         let configuration: Configuration
         let p: FilesPalette
         let iconOnly: Bool
+        let selected: Bool
         @State private var hover = false
         @Environment(\.isEnabled) private var enabled
 
@@ -1528,6 +1688,7 @@ struct FilesMediaToolButtonStyle: ButtonStyle {
 
         private func fill(_ pressed: Bool) -> Color {
             if pressed { return p.pressFill }
+            if selected { return p.accent.opacity(p.dark ? 0.20 : 0.13) }
             switch p.theme {
             case .missing: return .white.opacity(hover && enabled ? 0.12 : 0.06)
             case .glass: return p.glassFill(hover && enabled ? 0.18 : 0.09)
@@ -1537,6 +1698,7 @@ struct FilesMediaToolButtonStyle: ButtonStyle {
         }
 
         private var stroke: Color {
+            if selected { return p.accent.opacity(0.55) }
             switch p.theme {
             case .missing: return .white.opacity(0.08)
             case .glass: return p.glassStroke(0.22)

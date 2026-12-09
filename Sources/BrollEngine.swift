@@ -167,9 +167,13 @@ extension MediaEditProject {
         }
     }
 
-    /// `id` parçasından sonrakine geçiş
+    /// `id` parçasından sonrakine geçiş. Geçişin ses seçimi korunur (o yalnız `setTransitionSound` ile değişir)
     func setTransition(after id: UUID, _ t: BrollTransition) {
-        updateClip(id) { c, _ in c.transition = t }
+        updateClip(id) { c, _ in
+            let sound = c.transition.sound
+            c.transition = t
+            c.transition.sound = sound
+        }
     }
 
     /// Bütün geçişler aynı tür (ve süre); biçim bu türe döner

@@ -281,11 +281,19 @@ final class FilesPreviewWindow: NSPanel {
     var contentArea: () -> NSRect = { .zero }
     /// İşaretlerken anahtar olabilir (yazı, ⌘Z, Sil, Esc, Return); çift tık öğeyi açmaz
     var markupActive = false
+    /// Çift tık büyütülmüş resmi sığdırdıysa true (öğe açılmaz)
+    var doubleClickResetsZoom: (NSPoint) -> Bool = { _ in false }
+    /// Büyütülmüş videoda kaydırma görüntüyü gezdirdiyse true (AVPlayerView kendisi kaydırmaz)
+    var scrollPansVideo: (NSEvent) -> Bool = { _ in false }
 
     override var canBecomeKey: Bool { markupActive }
     override var canBecomeMain: Bool { false }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .scrollWheel, scrollPansVideo(event) { return }
+        if !markupActive, event.type == .leftMouseDown, event.clickCount == 2, doubleClickResetsZoom(event.locationInWindow) {
+            return
+        }
         if !markupActive, event.type == .leftMouseDown, event.clickCount == 2, contentArea().contains(event.locationInWindow),
            let onDoubleClickContent {
             onDoubleClickContent()
@@ -305,11 +313,220 @@ final class FilesPreviewQLView: QLPreviewView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// Resim: anahtar olmayan pencerede ilk tık da gelsin; tıklar pencereye (çift tık: aç) geçer
+/// Resim: anahtar olmayan pencerede ilk tık da gelsin; tıklar pencereye (çift tık: aç) geçer.
+/// Yakınlaştırılmışken sürükleme pencereyi değil resmi kaydırır (yakınlaştırma kabı karşılar).
 final class FilesPreviewImageView: NSImageView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override var mouseDownCanMoveWindow: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { (superview as? FilesPreviewZoomView)?.zoom.isZoomed != true }
     override func mouseDown(with event: NSEvent) { nextResponder?.mouseDown(with: event) }
+    override var image: NSImage? {
+        didSet { (superview as? FilesPreviewZoomView)?.imageChanged() }
+    }
+    /// Büyütülmüşken bir resim pikseli iki ekran pikselinden büyükse pikseller yumuşatılmaz.
+    /// NSImageView resmi alt katmanının içeriği olarak gösterir (büyük çerçevede bile ara bellek yok); süzgeç o katmana
+    /// verilir. updateLayer ezilmez: ezilirse AppKit resmi görünüm boyunda bir ara belleğe çizer.
+    var pixelated = false { didSet { applyFilter() } }
+
+    func applyFilter() {
+        let f: CALayerContentsFilter = pixelated ? .nearest : .linear
+        layer?.sublayers?.forEach { if $0.magnificationFilter != f { $0.magnificationFilter = f } }
+    }
+}
+
+// MARK: - Resmi yakınlaştır (kıstırma, ⌥ + tekerlek)
+
+/// Önizlemedeki resmin yakınlaştırma hesabı. Sığdırılmış resim görünüm alanını tam doldurur (oran aynı): büyütme 1.
+/// Büyütülmüş resmin çerçevesi alanın içinde kaydırılır, hiçbir kenarda boşluk kalmaz.
+struct FilesPreviewZoom: Equatable {
+    /// Görünüm alanının boyu (sığdırılmış resim bu boyda)
+    var viewport: NSSize = .zero
+    var scale: CGFloat = 1
+    /// Resim çerçevesinin alandaki sol alt köşesi (büyütülmüşken ≤ 0)
+    var origin: CGPoint = .zero
+    var maxScale: CGFloat = FilesPreviewZoom.fitMultiple
+
+    /// Sığdırılmışın en çok bu katı (resmin %400'ü daha büyükse o)
+    static let fitMultiple: CGFloat = 8
+    static let pixelMultiple: CGFloat = 4
+
+    /// En büyük büyütme: sığdırılmışın 8 katı ya da resmin bir pikseli 4 ekran pikseli, hangisi büyükse
+    static func maxScale(pixels: NSSize?, viewport: NSSize, backing: CGFloat) -> CGFloat {
+        guard let px = pixels, px.width > 0, viewport.width > 0, backing > 0 else { return fitMultiple }
+        let actual = px.width / backing / viewport.width   // %100 piksel
+        return max(fitMultiple, actual * pixelMultiple)
+    }
+
+    var isZoomed: Bool { scale > 1.0001 }
+    var imageFrame: NSRect {
+        NSRect(x: origin.x, y: origin.y, width: viewport.width * scale, height: viewport.height * scale)
+    }
+
+    /// İşaretçinin altındaki nokta yerinde kalarak büyüt / küçült
+    mutating func zoom(by factor: CGFloat, at p: CGPoint) {
+        guard viewport.width > 0, viewport.height > 0, factor > 0, factor.isFinite else { return }
+        let next = min(max(scale * factor, 1), max(maxScale, 1))
+        let ux = (p.x - origin.x) / (viewport.width * scale)
+        let uy = (p.y - origin.y) / (viewport.height * scale)
+        scale = next
+        origin = CGPoint(x: p.x - ux * viewport.width * next, y: p.y - uy * viewport.height * next)
+        clamp()
+    }
+
+    mutating func pan(dx: CGFloat, dy: CGFloat) {
+        guard isZoomed else { return }
+        origin.x += dx
+        origin.y += dy
+        clamp()
+    }
+
+    mutating func reset() {
+        scale = 1
+        origin = .zero
+    }
+
+    /// Alan değişti (pencere boyu): büyütme ve ortadaki nokta korunur, kenarlara yaslanır
+    mutating func resize(to v: NSSize) {
+        guard v != viewport else { return }
+        guard isZoomed, viewport.width > 0, viewport.height > 0, v.width > 0, v.height > 0 else {
+            viewport = v
+            reset()
+            return
+        }
+        let cx = (viewport.width / 2 - origin.x) / (viewport.width * scale)
+        let cy = (viewport.height / 2 - origin.y) / (viewport.height * scale)
+        viewport = v
+        origin = CGPoint(x: v.width / 2 - cx * v.width * scale, y: v.height / 2 - cy * v.height * scale)
+        clamp()
+    }
+
+    /// Büyütme sınırlar içinde, resim alanı hiçbir kenarda açıkta bırakmaz
+    mutating func clamp() {
+        scale = min(max(scale, 1), max(maxScale, 1))
+        guard isZoomed else { reset(); return }
+        origin.x = min(0, max(viewport.width - viewport.width * scale, origin.x))
+        origin.y = min(0, max(viewport.height - viewport.height * scale, origin.y))
+    }
+}
+
+/// Resmin kabı: içerik alanındaki sığdırılmış çerçevede durur, büyütülen resmi keser. Kıstırma ve ⌥ + tekerlek
+/// (OptionZoom, magnify(with:)) işaretçiye doğru büyütür; büyütülmüşken kaydırma ve sürükleme gezdirir, çift tık
+/// (pencerede) sığdırır. Büyüdükçe resim gerekirse kaynaktan daha çok pikselle yeniden çözülür (wantsPixels).
+final class FilesPreviewZoomView: NSView {
+    let imageView: FilesPreviewImageView
+    private(set) var zoom = FilesPreviewZoom()
+    /// Kaynak resmin (yönü uygulanmış) piksel boyu
+    var sourcePixels: NSSize? { didSet { updateLimits() } }
+    /// Yakınlaştırma şimdi olabilir mi (işaretlerken olmaz)
+    var allowed: () -> Bool = { true }
+    /// Gösterilen resim bu uzun kenardan (piksel) daha keskin olmalı
+    var wantsPixels: (CGFloat) -> Void = { _ in }
+    private var dragging = false
+
+    init(imageView: FilesPreviewImageView) {
+        self.imageView = imageView
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        addSubview(imageView)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { !zoom.isZoomed }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        zoom.resize(to: newSize)
+        updateLimits()
+        apply()
+    }
+
+    private var backing: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+
+    private func updateLimits() {
+        zoom.maxScale = FilesPreviewZoom.maxScale(pixels: sourcePixels, viewport: zoom.viewport, backing: backing)
+        zoom.clamp()
+    }
+
+    /// Sığdır (öğe değişti, işaretleme başladı, çift tık)
+    func reset() {
+        if dragging { dragging = false; NSCursor.pop() }
+        zoom.reset()
+        apply()
+    }
+
+    /// Kıstırma ve denemeler: bu görünümdeki noktaya doğru büyüt / küçült
+    func zoom(by factor: CGFloat, at p: CGPoint) {
+        guard allowed(), imageView.image != nil, !isHidden else { return }
+        zoom.zoom(by: factor, at: p)
+        apply()
+    }
+
+    func pan(dx: CGFloat, dy: CGFloat) {
+        zoom.pan(dx: dx, dy: dy)
+        apply()
+    }
+
+    /// Resim yeniden çözüldü / değişti: süzgeci ve gerekli keskinliği yeniden değerlendir
+    func imageChanged() { apply() }
+
+    /// Gösterilen resmin uzun kenarı (piksel)
+    var shownPixels: CGFloat {
+        guard let img = imageView.image else { return 0 }
+        let reps = img.representations.map { CGFloat(max($0.pixelsWide, $0.pixelsHigh)) }.filter { $0 > 0 }
+        return reps.max() ?? max(img.size.width, img.size.height)
+    }
+
+    private func apply() {
+        let f = zoom.imageFrame
+        if imageView.frame != f { imageView.frame = f }
+        let shown = shownPixels
+        let needed = max(f.width, f.height) * backing
+        // Bir resim pikseli iki ekran pikselinden büyükse pikseller yumuşatılmadan gösterilir (yalnız büyütülmüşken)
+        let pixelated = zoom.isZoomed && shown > 0 && needed / shown > 2
+        imageView.pixelated = pixelated
+        imageView.applyFilter()   // resim katmanı yeni kurulmuş olabilir
+        if zoom.isZoomed, shown > 0, let src = sourcePixels, needed > shown * 1.02, max(src.width, src.height) > shown + 1 {
+            wantsPixels(needed)
+        }
+        window?.invalidateCursorRects(for: self)
+    }
+
+    // MARK: Olaylar
+
+    override func magnify(with event: NSEvent) {
+        guard allowed(), imageView.image != nil, !isHidden else { super.magnify(with: event); return }
+        // Sentezlenen kıstırmanın (⌥ + tekerlek) penceresi yoktur; OptionZoom konumu pencere içindeki nokta olarak kurar
+        zoom(by: 1 + event.magnification, at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard zoom.isZoomed else { super.scrollWheel(with: event); return }
+        let k: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16
+        pan(dx: event.scrollingDeltaX * k, dy: -event.scrollingDeltaY * k)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard zoom.isZoomed else { nextResponder?.mouseDown(with: event); return }
+        dragging = true
+        NSCursor.closedHand.push()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard dragging else { super.mouseDragged(with: event); return }
+        pan(dx: event.deltaX, dy: -event.deltaY)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard dragging else { super.mouseUp(with: event); return }
+        dragging = false
+        NSCursor.pop()
+    }
+
+    override func resetCursorRects() {
+        if zoom.isZoomed { addCursorRect(bounds, cursor: .openHand) }
+    }
 }
 
 /// Ortamın kırpma kabı: tıklamaları kendisi tutmaz (başlığın altına taşan payı düğmeleri örtmesin)
@@ -321,8 +538,88 @@ final class FilesPreviewClipView: NSView {
 }
 
 /// Video: AVPlayerView, ilk tık denetimlere gitsin
+/// Büyütme: kıstırma ve ⌥ + tekerlek (OptionZoom, magnify(with:)) videoyu işaretçiye doğru 8 kata kadar büyütür
+/// (AVPlayerView.magnification; denetimler yerinde kalır). AVPlayerView'in içindeki kaydırma görünümü tekerlekle
+/// kaydırmaz: büyütülmüşken kaydırmayı pencere buraya getirir (panIfZoomed), görüntü çerçevenin içinde kalır.
 final class FilesPreviewPlayerView: AVPlayerView {
+    static let maxZoom: CGFloat = 8
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    var isZoomed: Bool { magnification > 1.0001 }
+
+    /// AVPlayerView'in görüntüyü büyüten iç kaydırma görünümü (ilk büyütmede kurulur)
+    var videoScrollView: NSScrollView? {
+        var queue: [NSView] = subviews
+        while !queue.isEmpty {
+            let v = queue.removeFirst()
+            if let s = v as? NSScrollView { return s }
+            queue += v.subviews
+        }
+        return nil
+    }
+
+    override func magnify(with event: NSEvent) {
+        guard player != nil, !isHidden else { super.magnify(with: event); return }
+        // Sentezlenen kıstırmanın (⌥ + tekerlek) penceresi yoktur; OptionZoom konumu pencere içindeki nokta olarak kurar
+        zoom(to: magnification * (1 + event.magnification), atWindowPoint: event.locationInWindow)
+    }
+
+    /// Pencere içindeki noktanın altındaki görüntü yerinde kalarak büyüt / küçült (1…8)
+    func zoom(to m: CGFloat, atWindowPoint p: NSPoint) {
+        let target = min(max(m, 1), Self.maxZoom)
+        guard target.isFinite, abs(target - magnification) > 0.0001 else { return }
+        if target <= 1.0001 { resetZoom(); return }
+        prepareScrollView()
+        if let sv = videoScrollView, let doc = sv.documentView, !sv.frame.isEmpty {
+            setMagnification(target, centeredAt: doc.convert(p, from: nil))
+        } else {
+            setMagnification(target, centeredAt: convert(p, from: nil))
+        }
+        hideScrollers()   // kaydırma görünümü şimdi kurulmuş olabilir
+    }
+
+    private func hideScrollers() {
+        guard let sv = videoScrollView else { return }
+        if sv.hasHorizontalScroller { sv.hasHorizontalScroller = false }
+        if sv.hasVerticalScroller { sv.hasVerticalScroller = false }
+    }
+
+    /// İç kaydırma görünümü ilk büyütmede kurulur: önce kurulsun ki nokta doğru çevrilsin. Kaydırma çubukları
+    /// (fareyle "her zaman göster" ayarında) görüntüyü daraltmasın diye kapalı.
+    private func prepareScrollView() {
+        if videoScrollView?.frame.isEmpty ?? true {
+            magnification = 1.0001
+            magnification = 1
+            layoutSubtreeIfNeeded()
+        }
+        hideScrollers()
+    }
+
+    func resetZoom() {
+        if magnification != 1 { magnification = 1 }
+    }
+
+    /// Büyütülmüşken tekerlek / iki parmak görüntüyü kaydırır (kenarlarda durur). false: büyütülmemiş, olay geçsin.
+    func panIfZoomed(_ e: NSEvent) -> Bool {
+        guard isZoomed, !isHidden, videoScrollView != nil else { return false }
+        let k: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 16
+        pan(dx: e.scrollingDeltaX * k, dy: -e.scrollingDeltaY * k)
+        return true
+    }
+
+    /// Görüntüyü ekran noktası cinsinden kaydır (dx > 0 sağa, dy > 0 yukarı)
+    func pan(dx: CGFloat, dy: CGFloat) {
+        guard isZoomed, let sv = videoScrollView else { return }
+        let clip = sv.contentView
+        let m = magnification
+        var o = clip.bounds.origin
+        o.x -= dx / m
+        o.y += (clip.isFlipped ? 1 : -1) * dy / m
+        let r = clip.constrainBoundsRect(NSRect(origin: o, size: clip.bounds.size))
+        clip.scroll(to: r.origin)
+        sv.reflectScrolledClipView(clip)
+    }
 }
 
 /// Pencerenin içeriği: altta temalı çerçeve (SwiftUI), içerik alanında QLPreviewView ya da kendi resim / video görünümümüz
@@ -333,15 +630,18 @@ final class FilesPreviewRootView: NSView {
     /// altına taşar ki üst köşelerin yuvarlağı ortamı kesmesin (maskedCorners'a güvenmeden)
     let mediaClip = FilesPreviewClipView()
     let imageView = FilesPreviewImageView()
+    /// Resmin yakınlaştırma kabı (resim görünümü onun içinde)
+    let zoomView: FilesPreviewZoomView
     let playerView = FilesPreviewPlayerView()
-    /// İşaretleme tuvali: resim görünümüyle aynı çerçevede
-    var markupCanvas: NSView? { didSet { needsLayout = true } }
+    /// İşaretleme tuvali: resim görünümüyle aynı çerçevede; işaretlerken resim sığdırılmış kalır
+    var markupCanvas: NSView? { didSet { if markupCanvas != nil { zoomView.reset() }; needsLayout = true } }
     /// Gösterilen ortamın oranı; nil: ortam yok (QL / kart)
     var mediaAspect: CGFloat? { didSet { if mediaAspect != oldValue { needsLayout = true } } }
 
     init(model: FilesPreviewModel, actions: FilesPreviewActions) {
         chrome = FilesPreviewHostingView(rootView: FilesThemedRoot { _ in FilesPreviewChrome(model: model, actions: actions) })
         ql = FilesPreviewQLView(frame: .zero, style: .normal) ?? QLPreviewView()
+        zoomView = FilesPreviewZoomView(imageView: imageView)
         super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         wantsLayer = true
         layer?.masksToBounds = true
@@ -363,7 +663,8 @@ final class FilesPreviewRootView: NSView {
         playerView.showsFullScreenToggleButton = false
         playerView.videoGravity = .resizeAspect
         playerView.wantsLayer = true
-        mediaClip.addSubview(imageView)
+        zoomView.allowed = { [weak self] in self?.markupCanvas == nil }
+        mediaClip.addSubview(zoomView)
         mediaClip.addSubview(playerView)
         addSubview(chrome)
         addSubview(ql)
@@ -404,7 +705,7 @@ final class FilesPreviewRootView: NSView {
         mediaClip.frame = NSRect(x: c.minX, y: c.minY, width: c.width, height: c.height + r)
         let m = mediaRect
         let inner = NSRect(x: m.minX - c.minX, y: m.minY - c.minY, width: m.width, height: m.height)
-        imageView.frame = inner
+        zoomView.frame = inner   // resmin çerçevesini (sığdırılmış ya da büyütülmüş) kendisi verir
         playerView.frame = inner
         markupCanvas?.frame = inner
     }
@@ -452,6 +753,9 @@ final class FilesPreviewRootView: NSView {
     var muted = false
     /// Arkada çözülen resmin hâlâ istenen öğe olduğunu doğrulamak için
     private var imageToken = 0
+    /// Yakınlaştırınca daha keskin çözülen resim: öğe değişince eski sonuç bırakılır
+    private var sharpToken = 0
+    private var sharpPending = false
     /// Video boyu yüklenene kadar bekleyen açılış (kısa süre; boy gelince pencere doğru oranda açılır)
     private var pendingPresent: (() -> Void)?
     /// İşaretlerken yok sayılan son seçim (işaretler bırakılınca önizleme ona döner)
@@ -538,6 +842,9 @@ final class FilesPreviewRootView: NSView {
             }
             window.addChildWindow(panel, ordered: .above)
             panel.orderFront(nil)
+            // Önizleme hiç anahtar / ana olmaz: OptionZoom'un Dosyalar pencereleri listesine (Mouse motoru ⌥ + tekerleği
+            // bu pencerede yumuşatmasın, uygulama içi dinleyici kıstırmaya çevirsin) açılınca kendimiz ekleriz
+            OptionZoomController.shared.refreshWindows()
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = reduce ? 0.12 : 0.18
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -598,6 +905,7 @@ final class FilesPreviewRootView: NSView {
         guard let panel else { closing = false; return }
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
+        OptionZoomController.shared.refreshWindows()
         panel.alphaValue = 1
         stopMedia()   // video / ses dursun
         closing = false
@@ -638,6 +946,22 @@ final class FilesPreviewRootView: NSView {
         p.contentView = r
         p.contentArea = { [weak r] in r?.contentArea ?? .zero }
         p.onDoubleClickContent = { [weak self] in self?.openCurrent() }
+        // Büyütülmüş resimde çift tık önce sığdırır (açmaz)
+        p.doubleClickResetsZoom = { [weak r] pt in
+            if let v = r?.playerView, v.isZoomed, !v.isHidden, v.convert(v.bounds, to: nil).contains(pt) {
+                v.resetZoom()   // büyütülmüş video: önce 1'e döner (açmaz)
+                return true
+            }
+            guard let z = r?.zoomView, z.zoom.isZoomed, !z.isHidden,
+                  z.convert(z.bounds, to: nil).contains(pt) else { return false }
+            z.reset()
+            return true
+        }
+        p.scrollPansVideo = { [weak r] e in
+            guard let v = r?.playerView, v.convert(v.bounds, to: nil).contains(e.locationInWindow) else { return false }
+            return v.panIfZoomed(e)
+        }
+        r.zoomView.wantsPixels = { [weak self] px in self?.sharpen(to: px) }
         p.setAccessibilitySubrole(.floatingWindow)
         panel = p
         root = r
@@ -682,6 +1006,12 @@ final class FilesPreviewRootView: NSView {
         root.mediaAspect = info?.mediaAspect ?? (media == .video ? 16.0 / 9.0 : nil)
         root.mediaClip.isHidden = media == .none
         root.imageView.isHidden = !(media == .image || media == .animated)
+        root.zoomView.isHidden = root.imageView.isHidden
+        // Başka öğe (ya da aynı öğe yeniden): resim sığdırılmış başlar
+        root.zoomView.reset()
+        root.playerView.resetZoom()
+        root.zoomView.sourcePixels = media == .image || media == .animated ? info?.mediaPixels : nil
+        sharpToken += 1
         root.playerView.isHidden = media != .video
         if media != .video { stopPlayer() }
         if media != .image && media != .animated { root.imageView.image = nil }
@@ -736,6 +1066,33 @@ final class FilesPreviewRootView: NSView {
         }
     }
 
+    /// Yakınlaştırılan resim gösterilenden çok piksel istiyor: kaynaktan yeniden, daha büyük çöz (arkada, tek iş).
+    /// Bir adımda ihtiyacın 1,5 katı (en az iki katı) çözülür; kaynak kadar, en çok 16384 piksel. Hareketli GIF zaten tam boy.
+    private func sharpen(to needed: CGFloat) {
+        guard !sharpPending, let root, let info = model.info, info.media == .image, let px = info.mediaPixels else { return }
+        guard let target = Self.sharpTarget(needed: needed, shown: root.zoomView.shownPixels, source: max(px.width, px.height))
+        else { return }
+        sharpPending = true
+        let token = sharpToken
+        let url = info.url
+        Task.detached(priority: .userInitiated) {
+            let img = Self.decode(url, maxPixel: target)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.sharpPending = false
+                guard self.sharpToken == token, self.model.current?.fileKey == url.fileKey, let img, let root = self.root,
+                      CGFloat(max(img.width, img.height)) > root.zoomView.shownPixels else { return }
+                root.imageView.image = NSImage(cgImage: img, size: .zero)
+            }
+        }
+    }
+
+    /// Yeniden çözülecek uzun kenar (piksel); gerek yoksa nil
+    nonisolated static func sharpTarget(needed: CGFloat, shown: CGFloat, source: CGFloat) -> CGFloat? {
+        let target = min(source, max(needed * 1.5, shown * 2), 16384)
+        return target > shown + 1 ? target : nil
+    }
+
     /// EXIF yönünü uygulayarak çöz (iPhone'un yan yatık fotoğrafı dik gelir)
     nonisolated static func decode(_ url: URL, maxPixel: CGFloat) -> CGImage? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
@@ -787,12 +1144,15 @@ final class FilesPreviewRootView: NSView {
     private func stopPlayer() {
         player?.pause()
         player = nil
+        root?.playerView.resetZoom()
         root?.playerView.player = nil
     }
 
     private func stopMedia() {
         stopPlayer()
         imageToken += 1
+        sharpToken += 1
+        root?.zoomView.reset()
         root?.imageView.image = nil
         root?.ql.previewItem = nil
     }

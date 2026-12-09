@@ -126,7 +126,7 @@ enum BrollTransitionKind: String, CaseIterable, Identifiable, Equatable {
         switch self {
         case .cut: return L("Kesme")
         case .dissolve: return L("Çözülme")
-        case .burn: return L("Yanma")
+        case .burn: return L("Film yanığı")
         case .seamless: return L("Kesintisiz")
         case .whip: return L("Hızlı kaydırma")
         case .zoom: return L("Yakınlaşma")
@@ -141,7 +141,7 @@ enum BrollTransitionKind: String, CaseIterable, Identifiable, Equatable {
         switch self {
         case .cut: return "scissors"
         case .dissolve: return "circle.lefthalf.filled"
-        case .burn: return "flame"
+        case .burn: return "film"
         case .seamless: return "arrow.right.to.line"
         case .whip: return "wind"
         case .zoom: return "plus.magnifyingglass"
@@ -157,7 +157,7 @@ enum BrollTransitionKind: String, CaseIterable, Identifiable, Equatable {
         switch self {
         case .cut: return 0
         case .dissolve: return 0.8
-        case .burn: return 1.1
+        case .burn: return 1.0
         case .seamless: return 0.7
         case .whip: return 0.45
         case .zoom: return 0.5
@@ -194,12 +194,16 @@ struct BrollTransition: Equatable {
     var kind: BrollTransitionKind
     /// İstenen süre (sn); kısa parçada etkin süre bundan kısa olabilir
     var seconds: Double
+    /// Geçiş sesi (otomatik: geçişin türüne göre)
+    var sound: BrollSFXChoice = .auto
 
     static let cut = BrollTransition(kind: .cut, seconds: 0)
     static func standard(_ k: BrollTransitionKind, pace: BrollPace = .balanced) -> BrollTransition {
         BrollTransition(kind: k, seconds: k == .cut ? 0 : (k.defaultSeconds * pace.transitionFactor * 30).rounded() / 30)
     }
 }
+
+enum BrollSFXChoice: Equatable { case auto, none, kind(BrollSFXKind) }
 
 // MARK: Hız
 

@@ -129,6 +129,38 @@ extension MediaEditProject {
         return img
     }
 
+    /// B-roll katman öğesinin küçük resmi; `local`: öğenin başından. Yazıda ve sesi olan ses öğesinde nil
+    /// (yazının görüntüsü BrollTitleRenderer'dan, sesin dalga biçimi `peaks(for:)` ile alınır)
+    func itemThumbnail(_ id: UUID, at local: CMTime, maxHeight: CGFloat) async -> CGImage? {
+        guard maxHeight >= 1, let (_, it) = item(id), let m = it.media, m.hasVideo || m.isStill,
+              let src = sources[m.source] else { return nil }
+        let h = Int(maxHeight.rounded())
+        if src.isStill { return await stillThumbnail(src.url, height: h) }
+        var st = m.offset + max(.zero, min(local, it.duration))
+        if st >= src.duration { st = max(.zero, src.duration - src.frameDuration) }
+        let key = "\(src.url.path)#\(h)#\(Int((st.seconds * 5).rounded()))"
+        if let img = thumbCache[key] { return img }
+        guard !Task.isCancelled else { return nil }
+        let gkey = "\(src.url.path)#\(h)"
+        let gen: AVAssetImageGenerator
+        if let g = thumbGenerators[gkey] { gen = g } else {
+            gen = AVAssetImageGenerator(asset: src.asset)
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: CGFloat(h) * 4, height: CGFloat(h))
+            let tol = CMTime(value: 1, timescale: 5)
+            gen.requestedTimeToleranceBefore = tol
+            gen.requestedTimeToleranceAfter = tol
+            thumbGenerators[gkey] = gen
+        }
+        guard let img = try? await gen.image(at: st).image else { return nil }
+        if thumbCache[key] == nil {
+            thumbCache[key] = img
+            thumbOrder.append(key)
+            if thumbOrder.count > 400 { thumbCache[thumbOrder.removeFirst()] = nil }
+        }
+        return img
+    }
+
     /// Durağan görselin küçük resmi (yönlendirilmiş; önbellekte)
     func stillThumbnail(_ url: URL, height: Int) async -> CGImage? {
         let key = "\(url.path)#still#\(height)"

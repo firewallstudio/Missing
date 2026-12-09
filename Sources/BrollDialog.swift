@@ -62,7 +62,7 @@ final class BrollPreviewFrames: @unchecked Sendable {
                 else if f >= Self.holdFrames + Self.transitionFrames { img = ib }
                 else {
                     let p = (Double(f - Self.holdFrames) + 0.5) / Double(Self.transitionFrames)
-                    img = BrollTransitions.render(kind, a: ia, b: ib, p: p, canvas: size, variant: ki, frame: f)
+                    img = BrollTransitions.render(kind, a: ia, b: ib, p: p, canvas: size, variant: ki, frame: f, frames: Self.transitionFrames)
                 }
                 if let cg = r.cgImage(img, size: size) { out.append(cg) }
             }

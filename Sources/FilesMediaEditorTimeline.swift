@@ -10,18 +10,25 @@ import CoreMedia
 //
 // Fare: cetvelde bas / sürükle → oynatma başı; parçaya tık → seç ve oraya git; parçada sürükle → aralık seçimi
 // (giriş / çıkış tutamaçları sürüklenir, uzunluğu cetvelde yazar); parçanın sol / sağ kenarını sürükle → kırp;
-// parçanın üst şeridinden (ya da ⌥ ile herhangi bir yerinden) sürükle → sırasını değiştir. En baştaki ve en sondaki
-// "+" dosya ekler. Dosyalar'dan / Finder'dan bırakılan ses ve video en yakın sınıra eklenir (ekleme çizgisi görünür).
+// parçanın üst şeridinden sürükle → sırasını değiştir; kaydırma aracında ya da ⌥ ile gövdesinden sürükle → kaydır
+// (slip: yeri ve uzunluğu aynı, kaynağın kullanılan kısmı kayar). En baştaki ve en sondaki "+" dosya ekler.
+// Dosyalar'dan / Finder'dan bırakılan ses ve video en yakın sınıra eklenir (ekleme çizgisi görünür).
 // Yakınlaştırma: kaydırıcı ve iki parmakla sıkıştırma; uzun dosyada yatay kaydırma (dikey tekerlek de yatay kaydırır).
+//
+// B-roll: ana izin üstünde görüntü katmanları, altında geçiş sesleri satırı ve ses katmanları (BrollTimelineLayers.swift).
+// Solda kaymayan satır başlıkları (BrollTimelineHeader.swift). Satırlar sığmazsa dikey kaydırılır (iki parmak ya da
+// başlıkların üstünde tekerlek); cetvel hep üstte kalır.
 //
 // Yük: yalnız görünen kısım çizilir; küçük resimler görünen döşemeler için istenir (en çok 2 iş aynı anda, kaynak
 // dosya + kaynak zamanına göre önbellekte, düzenlemeden sonra da geçerli); dalga biçimi düzenleme başına bir kez.
 
 @MainActor final class FilesMediaTimelineContainer: NSView {
-    weak var editor: FilesMediaEditorController? { didSet { document.editor = editor } }
+    weak var editor: FilesMediaEditorController? { didSet { document.editor = editor; header.editor = editor } }
     let scroll = FilesMediaTimelineScrollView()
     let document = FilesMediaTimelineView()
+    let header = FilesBrollTimelineHeader()
     private var lastWidth: CGFloat = -1
+    private var lastHeaderWidth: CGFloat = -1
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -36,6 +43,9 @@ import CoreMedia
         scroll.contentView.drawsBackground = false
         scroll.documentView = document
         addSubview(scroll)
+        header.document = document
+        header.isHidden = true
+        addSubview(header)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -43,24 +53,42 @@ import CoreMedia
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
+    /// Satır başlıklarının genişliği (yalnız B-roll)
+    var headerWidth: CGFloat { document.isBroll ? FilesBrollTimelineHeader.width : 0 }
+
     override func layout() {
         super.layout()
-        scroll.frame = bounds
-        if bounds.width != lastWidth || document.frame.height != scroll.contentSize.height {
+        let hw = headerWidth
+        header.isHidden = hw == 0
+        header.frame = NSRect(x: 0, y: 0, width: hw, height: bounds.height)
+        scroll.frame = NSRect(x: hw, y: 0, width: max(0, bounds.width - hw), height: bounds.height)
+        if bounds.width != lastWidth || hw != lastHeaderWidth || document.frame.height != scroll.contentSize.height {
             lastWidth = bounds.width
+            lastHeaderWidth = hw
             document.relayout(keep: true)
         }
+        header.needsDisplay = true
     }
 
-    func projectChanged() { document.projectChanged() }
+    func projectChanged() {
+        document.projectChanged()
+        if headerWidth != lastHeaderWidth { needsLayout = true }
+        header.needsDisplay = true
+    }
     func zoomChanged(to z: Double) { document.setZoom(z) }
     func follow(_ t: CMTime) { document.follow(t) }
-    func teardown() { document.teardown() }
+    func teardown() { document.teardown(); header.editor = nil }
 }
 
-/// Dikey tekerlek yatay kaydırsın (fareyle uzun dosyada gezinmek için)
+/// Dikey tekerlek yatay kaydırsın (fareyle uzun dosyada gezinmek için). B-roll'da satırlar sığmıyorsa trackpad'in
+/// dikey kaydırması satırları kaydırır.
 final class FilesMediaTimelineScrollView: NSScrollView {
     override func scrollWheel(with event: NSEvent) {
+        if let doc = documentView as? FilesMediaTimelineView, doc.canScrollRows,
+           event.hasPreciseScrollingDeltas, abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) {
+            MainActor.assumeIsolated { doc.scrollRows(by: -event.scrollingDeltaY) }
+            return
+        }
         if abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX), !event.hasPreciseScrollingDeltas,
            let cg = event.cgEvent?.copy() {
             cg.setDoubleValueField(.scrollWheelEventDeltaAxis2, value: cg.getDoubleValueField(.scrollWheelEventDeltaAxis1))
@@ -75,15 +103,32 @@ final class FilesMediaTimelineScrollView: NSScrollView {
 }
 
 /// Önbellekteki küçük resim
-private final class FilesMediaThumb: NSObject {
+final class FilesMediaThumb: NSObject {
     let image: CGImage
     init(_ i: CGImage) { image = i }
 }
 
+/// Düzenleyicinin aracı: seçim (sürükle = aralık seç / taşı) ya da kaydırma (sürükle = slip)
+enum FilesMediaTool: Equatable { case select, slip }
+
 @MainActor final class FilesMediaTimelineView: NSView {
     weak var editor: FilesMediaEditorController?
-    var project: MediaEditProject? { didSet { relayout(keep: false) } }
-    var palette = FilesPalette(theme: .missing, dark: true) { didSet { needsDisplay = true } }
+    var project: MediaEditProject? { didSet { refreshSFXSpans(); relayout(keep: false) } }
+
+    /// Geçiş sesleri satırı: düzenleme başına bir kez hesaplanır (hesap ses dosyalarına bakar, ilk seferde yazar);
+    /// çizim ve tıklama yalnız bunu okur
+    private(set) var sfxSpansCache: [BrollSFXSpan] = []
+    private(set) var sfxSpanComputations = 0
+    private var sfxSpansRevision = -1
+
+    func refreshSFXSpans() {
+        guard let p = project, p.isBroll else { sfxSpansCache = []; sfxSpansRevision = -1; return }
+        guard p.revision != sfxSpansRevision else { return }
+        sfxSpansRevision = p.revision
+        sfxSpanComputations += 1
+        sfxSpansCache = p.sfxSpans
+    }
+    var palette = FilesPalette(theme: .missing, dark: true) { didSet { needsDisplay = true; header?.needsDisplay = true } }
     var playhead: CMTime = .zero {
         didSet {
             guard playhead != oldValue else { return }
@@ -107,13 +152,48 @@ private final class FilesMediaThumb: NSObject {
     private(set) var segs: [Seg] = []
     private(set) var pps: CGFloat = 50
     private(set) var zoom: Double = 0
-    private var total: Double = 0
+    private(set) var total: Double = 0
 
     static let padL: CGFloat = 40
     static let padR: CGFloat = 40
     static let gap: CGFloat = 4
     static let rulerH: CGFloat = 22
     static let stripH: CGFloat = 15
+
+    // MARK: B-roll satırları
+
+    enum RowKind: Equatable {
+        case newVideo, video(UUID), main, sfx, audio(UUID), newAudio
+        var trackID: UUID? {
+            switch self { case .video(let id), .audio(let id): return id; default: return nil }
+        }
+    }
+
+    struct Row {
+        let kind: RowKind
+        /// İçerik koordinatı (dikey kaydırma uygulanmadan)
+        let y: CGFloat
+        let h: CGFloat
+    }
+
+    enum RowMetrics {
+        static let top: CGFloat = 4
+        static let slot: CGFloat = 16
+        static let video: CGFloat = 38
+        static let main: CGFloat = 80
+        static let sfx: CGFloat = 22
+        static let audio: CGFloat = 32
+        static let gap: CGFloat = 2
+        static let bottom: CGFloat = 6
+    }
+
+    /// B-roll: satırlar yukarıdan aşağı (sıradan projede boş)
+    private(set) var rows: [Row] = []
+    /// B-roll: bütün satırların yüksekliği (cetvel dahil)
+    private(set) var contentHeight: CGFloat = 0
+    /// B-roll: satırların dikey kayması
+    private(set) var vScroll: CGFloat = 0
+    weak var header: FilesBrollTimelineHeader?
 
     // Sürükleme
     enum Drag {
@@ -124,19 +204,63 @@ private final class FilesMediaThumb: NSObject {
         case handle(isIn: Bool)
         case trim(seg: Seg, left: Bool, startX: CGFloat)
         case reorder(seg: Seg)
+        /// Ana izde kaydırma (slip): basıldı, henüz sürüklenmedi / sürükleniyor
+        case pendingSlip(seg: Seg, start: NSPoint)
+        case slip(seg: Seg, startX: CGFloat)
+        /// Katman öğesi: basıldı / taşı / kenar / kaydır
+        case pendingItem(id: UUID, mode: ItemMode, start: NSPoint)
+        case item(id: UUID, mode: ItemMode, start: NSPoint)
+        /// Boş satırda tık
+        case pendingEmpty(start: NSPoint)
     }
-    private(set) var drag: Drag = .none
+    enum ItemMode: Equatable { case move, trimLeft, trimRight, slip }
+    var drag: Drag = .none
     /// Kırpma sürerken önerilen yeni kaynak aralığı
     private(set) var trimPreview: (id: UUID, range: CMTimeRange)?
-    private var reorderX: CGFloat = 0
+    /// Ana izde kaydırma sürerken: kaynak saniyesi olarak kayma (sınırlanmış)
+    var slipPreview: (id: UUID, delta: Double)?
+    /// Katman öğesi sürüklenirken önerilen hâl
+    struct ItemPreview {
+        let id: UUID
+        var start: CMTime
+        var duration: CMTime
+        /// Hedef katman (nil: yeni katman)
+        var track: UUID?
+        var newTrack = false
+        /// Kaydırmada kaynak saniyesi
+        var slip: Double = 0
+        /// Yapışma çizgisi (çizelge zamanı)
+        var snap: Double?
+    }
+    var itemPreview: ItemPreview?
+    /// Bırakma hedefi (katmanlar)
+    struct DropTarget: Equatable {
+        let kind: BrollTrackKind
+        let track: UUID?
+        let newTrack: Bool
+        let time: Double
+    }
+    var dropTarget: DropTarget?
+    var reorderX: CGFloat = 0
     /// Sırası değişecek / bırakılacak dosyanın ekleneceği sınır (0…parça sayısı)
     private(set) var insertionIndex: Int?
     /// Sıkıştırma (pinch) çapası
     private var zoomAnchor: CGFloat?
+    /// Sürükleme sırasında belgenin geçici genişliği (sona doğru uzatma)
+    private var dragWidth: CGFloat = 0
 
     // Önbellek
-    private let thumbs = NSCache<NSString, FilesMediaThumb>()
-    private var queue: [(key: String, time: Double, x: CGFloat, rev: Int)] = []
+    let thumbs = NSCache<NSString, FilesMediaThumb>()
+    /// İstek: `source` verilmişse kaynak dosyadan (kaynak zamanı), yoksa projeden (çizelge zamanı)
+    private struct ThumbRequest {
+        let key: String
+        let time: Double
+        let x: CGFloat
+        let rev: Int
+        let source: URL?
+        let height: CGFloat
+    }
+    private var queue: [ThumbRequest] = []
     private var inFlight = Set<String>()
     private var workers = 0
     private var tasks: [UUID: Task<Void, Never>] = [:]
@@ -144,14 +268,20 @@ private final class FilesMediaThumb: NSObject {
     private var waveRev = -1
     private var waveBuckets = 0
     private var waveTask: Task<Void, Never>?
-    private var closed = false
+    /// Kaynakların tepe değerleri (ses öğelerinin ve kaydırılan parçanın dalga biçimi)
+    var peaks: [URL: MediaPeaks] = [:]
+    private var peakRequests = Set<URL>()
+    private(set) var closed = false
     /// Deneme düzeneği: kaç küçük resim / dalga biçimi istendi
     private(set) var thumbRequests = 0
     private(set) var waveRequests = 0
+    /// Deneme düzeneği: son çizimlerin süresi (ms)
+    private(set) var drawTimes: [Double] = []
+    func resetDrawTimes() { drawTimes.removeAll() }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        thumbs.countLimit = 400
+        thumbs.countLimit = 600
         registerForDraggedTypes([.fileURL])
     }
 
@@ -162,11 +292,13 @@ private final class FilesMediaThumb: NSObject {
     override var mouseDownCanMoveWindow: Bool { false }
     override var acceptsFirstResponder: Bool { false }
 
-    private var state: FilesMediaEditorState? { editor?.state }
+    var state: FilesMediaEditorState? { editor?.state }
+    var tool: FilesMediaTool { state?.tool ?? .select }
 
     // MARK: Yerleşim
 
     var visibleWidth: CGFloat { enclosingScrollView?.contentView.bounds.width ?? bounds.width }
+    var visibleHeight: CGFloat { enclosingScrollView?.contentSize.height ?? bounds.height }
 
     var fitPPS: CGFloat {
         let n = CGFloat(max(0, (project?.segments.count ?? 1) - 1))
@@ -182,12 +314,14 @@ private final class FilesMediaThumb: NSObject {
         let anchorOffset = keep ? x(for: anchorTime) - visibleRect.minX : 0
         guard let p = project else {
             segs = []
+            rows = []
             total = 0
-            setFrameSize(NSSize(width: visibleWidth, height: enclosingScrollView?.contentSize.height ?? bounds.height))
+            setFrameSize(NSSize(width: visibleWidth, height: visibleHeight))
             needsDisplay = true
             return
         }
         total = max(0, p.duration.seconds)
+        layoutRows()
         let fit = fitPPS
         pps = fit * CGFloat(pow(Double(maxPPS / fit), zoom))
         var out: [Seg] = []
@@ -204,8 +338,13 @@ private final class FilesMediaThumb: NSObject {
             x += w + Self.gap
         }
         segs = out
-        let width = max(visibleWidth, (out.last?.x1 ?? Self.padL) + Self.padR)
-        let height = enclosingScrollView?.contentSize.height ?? bounds.height
+        var width = max(visibleWidth, (out.last?.x1 ?? Self.padL) + Self.padR)
+        if p.isBroll {
+            // Ana izin sonundan taşan öğeler de görünsün
+            let end = p.tracks.flatMap { $0.items }.map { $0.end.seconds }.max() ?? 0
+            if end > total { width = max(width, xExt(for: end) + Self.padR) }
+        }
+        let height = visibleHeight
         setFrameSize(NSSize(width: width.rounded(.up), height: height))
         if keep, let clip = enclosingScrollView?.contentView {
             let nx = max(0, min(width - visibleWidth, self.x(for: anchorTime) - anchorOffset))
@@ -214,12 +353,85 @@ private final class FilesMediaThumb: NSObject {
         }
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
+        header?.needsDisplay = true
+    }
+
+    /// B-roll satırları: yeni görüntü katmanı yeri, görüntü katmanları (üstteki en üstte), ana iz, geçiş sesleri,
+    /// ses katmanları, yeni ses katmanı yeri
+    private func layoutRows() {
+        guard let p = project, p.isBroll else {
+            rows = []
+            contentHeight = 0
+            vScroll = 0
+            return
+        }
+        typealias M = RowMetrics
+        var out: [Row] = []
+        var y = Self.rulerH + M.top
+        func add(_ k: RowKind, _ h: CGFloat) { out.append(Row(kind: k, y: y, h: h)); y += h + M.gap }
+        add(.newVideo, M.slot)
+        for t in p.videoTracks.reversed() { add(.video(t.id), M.video) }
+        add(.main, M.main)
+        add(.sfx, M.sfx)
+        for t in p.audioTracks { add(.audio(t.id), M.audio) }
+        add(.newAudio, M.slot)
+        rows = out
+        contentHeight = y - M.gap + M.bottom
+        vScroll = max(0, min(vScroll, maxVScroll))
+    }
+
+    /// İçerik yüksekliği: satırların hepsi görünsün diye gereken (sıradan projede 0)
+    static func brollContentHeight(videoTracks v: Int, audioTracks a: Int) -> CGFloat {
+        typealias M = RowMetrics
+        let rows = M.slot * 2 + M.main + M.sfx + CGFloat(v) * M.video + CGFloat(a) * M.audio
+        let gaps = CGFloat(v + a + 3) * M.gap
+        return rulerH + M.top + rows + gaps + M.bottom
+    }
+
+    var maxVScroll: CGFloat { max(0, contentHeight - visibleHeight) }
+    var canScrollRows: Bool { isBroll && maxVScroll > 0.5 }
+
+    func scrollRows(by dy: CGFloat) {
+        let n = max(0, min(maxVScroll, vScroll + dy))
+        guard n != vScroll else { return }
+        vScroll = n
+        window?.invalidateCursorRects(for: self)
+        needsDisplay = true
+        header?.needsDisplay = true
+    }
+
+    /// Satırın görünen dikdörtgeni (belge koordinatı)
+    func rowRect(_ r: Row) -> NSRect { NSRect(x: 0, y: r.y - vScroll, width: bounds.width, height: r.h) }
+
+    func row(_ k: RowKind) -> Row? { rows.first { $0.kind == k } }
+
+    func row(at y: CGFloat) -> Row? {
+        rows.first { y >= $0.y - vScroll - RowMetrics.gap / 2 && y < $0.y - vScroll + $0.h + RowMetrics.gap / 2 }
     }
 
     func projectChanged() {
+        refreshSFXSpans()
+        // Sürüklerken düzenleme dışarıdan değiştiyse (ör. geri al) sürükleme tümüyle biter: sürüklemenin kendi
+        // değişikliği bırakınca yazılır, o sırada drag zaten .none
+        cancelDragForExternalChange()
         trimPreview = nil
+        slipPreview = nil
+        itemPreview = nil
         insertionIndex = nil
+        dropTarget = nil
+        dragWidth = 0
         relayout(keep: true)
+    }
+
+    func cancelDragForExternalChange() {
+        switch drag {
+        case .none, .scrub: return
+        case .slip, .item(_, .slip, _): editor?.slipPreviewEnded()
+        default: break
+        }
+        drag = .none
+        NSCursor.arrow.set()
+        needsDisplay = true
     }
 
     func setZoom(_ z: Double) {
@@ -270,8 +482,21 @@ private final class FilesMediaThumb: NSObject {
         return total
     }
 
+    /// Ana izin sonundan öteye de uzanan x (katman öğeleri)
+    func xExt(for t: Double) -> CGFloat {
+        guard let last = segs.last, t > total else { return x(for: t) }
+        return last.x1 + CGFloat(t - total) * pps
+    }
+
+    /// Ana izin sonundan öteye de uzanan zaman
+    func timeExt(at x: CGFloat) -> Double {
+        guard let last = segs.last, x > last.x1 else { return time(at: x) }
+        return total + Double((x - last.x1) / pps)
+    }
+
     var trackRect: NSRect {
-        NSRect(x: 0, y: Self.rulerH + 6, width: bounds.width, height: max(20, bounds.height - Self.rulerH - 6 - 14))
+        if let r = row(.main) { return rowRect(r) }
+        return NSRect(x: 0, y: Self.rulerH + 6, width: bounds.width, height: max(20, bounds.height - Self.rulerH - 6 - 14))
     }
 
     func blockRect(_ s: Seg) -> NSRect {
@@ -322,6 +547,7 @@ private final class FilesMediaThumb: NSObject {
         inFlight.removeAll()
         thumbs.removeAllObjects()
         wave = []
+        peaks = [:]
         project = nil
         unregisterDraggedTypes()
     }
@@ -332,40 +558,74 @@ private final class FilesMediaThumb: NSObject {
         "\(s.source.path)|\(Int((sourceSeconds * 20).rounded()))"
     }
 
+    /// Kaynak dosyadan alınan küçük resmin anahtarı (kaydırma önizlemesi ve katman öğeleri)
+    func sourceThumbKey(_ url: URL, seconds: Double, height: CGFloat) -> String {
+        "src|\(Int(height))|\(url.path)|\(Int((seconds * 20).rounded()))"
+    }
+
     private func requestThumb(key: String, time: Double, x: CGFloat) {
         guard !closed, !inFlight.contains(key), let p = project else { return }
         inFlight.insert(key)
-        queue.append((key, time, x, p.revision))
+        queue.append(ThumbRequest(key: key, time: time, x: x, rev: p.revision, source: nil, height: thumbHeight))
+        pump()
+    }
+
+    /// Kaynak dosyanın `seconds` anındaki küçük resmi (görünür yükseklik `height`)
+    func requestSourceThumb(key: String, url: URL, seconds: Double, x: CGFloat, height: CGFloat) {
+        guard !closed, !inFlight.contains(key), let p = project else { return }
+        inFlight.insert(key)
+        queue.append(ThumbRequest(key: key, time: seconds, x: x, rev: p.revision, source: url, height: height))
         pump()
     }
 
     /// En yeni istek önce (son kaydırılan yer); görünmeyen ya da eski düzenlemeye ait istek atlanır
     private func pump() {
         guard let p = project else { return }
-        let h = max(24, thumbHeight * (window?.backingScaleFactor ?? 2))
+        let scale = window?.backingScaleFactor ?? 2
         while workers < 2, let r = queue.popLast() {
-            let vr = visibleRect.insetBy(dx: -tileWidth, dy: 0)
-            guard r.rev == p.revision, r.x >= vr.minX, r.x <= vr.maxX else { inFlight.remove(r.key); continue }
+            let vr = visibleRect.insetBy(dx: -max(tileWidth, 80), dy: 0)
+            // Kaynaktan alınanlar düzenlemeden bağımsızdır
+            guard r.source != nil || r.rev == p.revision, r.x >= vr.minX, r.x <= vr.maxX else { inFlight.remove(r.key); continue }
             workers += 1
             thumbRequests += 1
             let id = UUID()
+            let h = max(24, r.height * scale)
             tasks[id] = Task { [weak self, weak p] in
-                let img = await p?.thumbnail(at: CMTime(seconds: r.time, preferredTimescale: 600), maxHeight: h)
+                let img: CGImage?
+                if let u = r.source {
+                    img = await p?.sourceThumbnail(u, at: CMTime(seconds: r.time, preferredTimescale: 6000), maxHeight: h)
+                } else {
+                    img = await p?.thumbnail(at: CMTime(seconds: r.time, preferredTimescale: 600), maxHeight: h)
+                }
                 guard let self else { return }
                 self.tasks[id] = nil
                 self.workers -= 1
                 guard !self.closed else { return }
                 self.inFlight.remove(r.key)
                 if let img { self.thumbs.setObject(FilesMediaThumb(img), forKey: r.key as NSString) }
-                self.setNeedsDisplay(self.trackRect.intersection(self.visibleRect))
+                self.setNeedsDisplay(self.visibleRect)
                 self.pump()
             }
         }
-        if queue.count > 64 {
-            let drop = queue.count - 64
+        if queue.count > 96 {
+            let drop = queue.count - 96
             queue.prefix(drop).forEach { inFlight.remove($0.key) }
             queue.removeFirst(drop)
         }
+    }
+
+    /// Kaynağın tepe değerleri (bir kez istenir; gelince yeniden çizilir)
+    func peaksFor(_ url: URL) -> MediaPeaks? {
+        if let pk = peaks[url] { return pk }
+        guard !closed, let p = project, !peakRequests.contains(url) else { return nil }
+        peakRequests.insert(url)
+        Task { [weak self, weak p] in
+            let pk = await p?.peaks(for: url)
+            guard let self, !self.closed else { return }
+            if let pk { self.peaks[url] = pk }
+            self.needsDisplay = true
+        }
+        return nil
     }
 
     /// Dalga biçimi: düzenleme başına, yaklaşık 2 nokta başına bir değer
@@ -407,16 +667,17 @@ private final class FilesMediaThumb: NSObject {
 
     private var thumbHeight: CGFloat { filmRect.1 }
     private var tileWidth: CGFloat { max(24, (thumbHeight * aspect).rounded()) }
+    var canvasAspect: CGFloat { aspect }
 
     // MARK: Renkler
 
-    private var p: FilesPalette { palette }
-    private var addedTint: NSColor {
+    var p: FilesPalette { palette }
+    var addedTint: NSColor {
         p.theme == .glass ? NSColor(srgbRed: 0.30, green: 0.78, blue: 0.95, alpha: 1)
                           : NSColor(srgbRed: 0.22, green: 0.72, blue: 0.68, alpha: 1)
     }
     private var playheadColor: NSColor { p.dark ? .white : NSColor(white: 0.08, alpha: 1) }
-    private var radius: CGFloat {
+    var radius: CGFloat {
         switch p.theme {
         case .windows: return 4
         case .glass: return 8
@@ -429,6 +690,12 @@ private final class FilesMediaThumb: NSObject {
 
     override func draw(_ dirtyRect: NSRect) {
         guard project != nil else { return }
+        let t0 = CACurrentMediaTime()
+        defer {
+            drawTimes.append((CACurrentMediaTime() - t0) * 1000)
+            if drawTimes.count > 200 { drawTimes.removeFirst(drawTimes.count - 200) }
+        }
+        if isBroll { drawBroll(dirtyRect); return }
         drawRuler(dirtyRect)
         let track = trackRect
         for s in segs {
@@ -436,19 +703,58 @@ private final class FilesMediaThumb: NSObject {
             guard r.insetBy(dx: -4, dy: 0).intersects(dirtyRect) else { continue }
             drawSegment(s, rect: r, dirty: dirtyRect)
         }
-        if isBroll { drawTransitions(dirtyRect) }
         drawPlus(startPlusRect)
         drawPlus(endPlusRect)
         drawSelection(track)
         drawTrimPreview(track)
+        drawSlipPreview(track)
         drawReorder(track)
         if let i = insertionIndex { drawInsertion(boundaryX(i), track) }
         drawPlayhead()
         ensureWave()
     }
 
+    /// B-roll: satırlar (cetvelin altında kırpılır), sonra cetvel, yazılar ve oynatma başı
+    private func drawBroll(_ dirty: NSRect) {
+        let track = trackRect
+        let rowsArea = NSRect(x: dirty.minX, y: Self.rulerH, width: dirty.width, height: max(0, bounds.height - Self.rulerH))
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: rowsArea).addClip()
+        drawRowBands(dirty)
+        for s in segs {
+            let r = blockRect(s)
+            guard r.insetBy(dx: -4, dy: 0).intersects(dirty) else { continue }
+            drawSegment(s, rect: r, dirty: dirty)
+        }
+        drawTransitions(dirty)
+        drawPlus(startPlusRect)
+        drawPlus(endPlusRect)
+        drawSFXRow(dirty)
+        drawLayerItems(dirty)
+        drawItemDrag(dirty)
+        drawDropTarget()
+        drawSelectionBand(track)
+        drawReorder(track)
+        if let i = insertionIndex { drawInsertion(boundaryX(i), track) }
+        NSGraphicsContext.restoreGraphicsState()
+        drawRuler(dirty)
+        drawSelectionPill()
+        drawTrimPreview(track)
+        drawSlipPreview(track)
+        drawItemReadout()
+        drawSnapLine()
+        drawRowScroller()
+        drawPlayhead()
+        ensureWave()
+    }
+
     private func drawRuler(_ dirty: NSRect) {
         let h = Self.rulerH
+        if isBroll {
+            // Satırlar altından kayar: cetvel zemini opak
+            (p.dark ? NSColor(white: 0.10, alpha: 0.97) : NSColor(white: 0.97, alpha: 0.98)).setFill()
+            NSRect(x: dirty.minX, y: 0, width: dirty.width, height: h).fill()
+        }
         p.nsFG.withAlphaComponent(p.dark ? 0.035 : 0.03).setFill()
         NSRect(x: dirty.minX, y: 0, width: dirty.width, height: h).fill()
         p.nsFG.withAlphaComponent(p.dark ? 0.10 : 0.10).setFill()
@@ -509,7 +815,9 @@ private final class FilesMediaThumb: NSObject {
         }
         let waveTop = filmTop + filmH + (filmH > 0 ? 1 : 0)
         let lower = NSRect(x: r.minX, y: waveTop, width: r.width, height: r.maxY - waveTop)
-        if isBroll { drawBrollInfo(s, lower) } else { drawWave(s, lower, dirty: dirty) }
+        if isBroll { drawBrollInfo(s, lower) }
+        else if let sp = slipPreview, sp.id == s.id { drawSlipWave(s, lower, delta: sp.delta, dirty: dirty) }
+        else { drawWave(s, lower, dirty: dirty) }
         NSGraphicsContext.restoreGraphicsState()
         // Kenar
         if selected {
@@ -558,38 +866,54 @@ private final class FilesMediaThumb: NSObject {
         var i = Int(((lo - r.minX) / tw).rounded(.down))
         let placeholder = p.nsFG.withAlphaComponent(p.dark ? 0.05 : 0.05)
         let ctx = NSGraphicsContext.current?.cgContext
+        // Kaydırılan parça: döşemeler kaynaktan, kaymış zamanla
+        let slip = slipPreview.flatMap { $0.id == s.id ? $0.delta : nil }
+        let k = sourcePerTimeline(s)
         while true {
             let tx = r.minX + CGFloat(i) * tw
             if tx >= hi { break }
             let tile = NSRect(x: tx, y: top, width: tw, height: height)
             let off = min(max(0, s.dur - 0.01), Double((CGFloat(i) * tw + tw / 2) / pps))
-            let src = s.segment.range.start.seconds + off
-            let key = thumbKey(s.segment, sourceSeconds: src)
+            let key: String
+            if let slip {
+                let srcT = s.segment.range.start.seconds + slip + off * k
+                key = sourceThumbKey(s.segment.source, seconds: srcT, height: height)
+                if thumbs.object(forKey: key as NSString) == nil {
+                    requestSourceThumb(key: key, url: s.segment.source, seconds: srcT, x: tx, height: height)
+                }
+            } else {
+                let src = s.segment.range.start.seconds + off
+                key = thumbKey(s.segment, sourceSeconds: src)
+            }
             if let th = thumbs.object(forKey: key as NSString), let ctx {
-                // Çevrilmiş görünüm: resmi dik çiz, döşemeyi doldurarak (taşan kırpılır)
-                let iw = CGFloat(th.image.width), ih = CGFloat(th.image.height)
-                let sc = max(tile.width / iw, tile.height / ih)
-                let dw = iw * sc, dh = ih * sc
-                ctx.saveGState()
-                ctx.clip(to: tile)
-                ctx.translateBy(x: tile.midX, y: tile.midY)
-                ctx.scaleBy(x: 1, y: -1)
-                ctx.draw(th.image, in: CGRect(x: -dw / 2, y: -dh / 2, width: dw, height: dh))
-                ctx.restoreGState()
+                drawImage(th.image, in: tile, ctx: ctx)
             } else {
                 placeholder.setFill()
                 tile.insetBy(dx: 0.5, dy: 0).fill()
-                requestThumb(key: key, time: s.start + off, x: tx)
+                if slip == nil { requestThumb(key: key, time: s.start + off, x: tx) }
             }
             i += 1
         }
         // Döşemeler arası ince çizgi
         NSColor.black.withAlphaComponent(0.25).setFill()
-        var k = Int(((lo - r.minX) / tw).rounded(.down)) + 1
-        while r.minX + CGFloat(k) * tw < hi {
-            NSRect(x: r.minX + CGFloat(k) * tw, y: top, width: 0.5, height: height).fill()
-            k += 1
+        var kk = Int(((lo - r.minX) / tw).rounded(.down)) + 1
+        while r.minX + CGFloat(kk) * tw < hi {
+            NSRect(x: r.minX + CGFloat(kk) * tw, y: top, width: 0.5, height: height).fill()
+            kk += 1
         }
+    }
+
+    /// Çevrilmiş görünüm: resmi dik çiz, döşemeyi doldurarak (taşan kırpılır)
+    func drawImage(_ image: CGImage, in tile: NSRect, ctx: CGContext) {
+        let iw = CGFloat(image.width), ih = CGFloat(image.height)
+        let sc = max(tile.width / iw, tile.height / ih)
+        let dw = iw * sc, dh = ih * sc
+        ctx.saveGState()
+        ctx.clip(to: tile)
+        ctx.translateBy(x: tile.midX, y: tile.midY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(image, in: CGRect(x: -dw / 2, y: -dh / 2, width: dw, height: dh))
+        ctx.restoreGState()
     }
 
     private func drawWave(_ s: Seg, _ wr: NSRect, dirty: NSRect) {
@@ -622,6 +946,40 @@ private final class FilesMediaThumb: NSObject {
         path.fill()
     }
 
+    /// Kaydırılan parçanın dalga biçimi: kaynağın tepe değerlerinden, kaymış aralıkla
+    private func drawSlipWave(_ s: Seg, _ wr: NSRect, delta: Double, dirty: NSRect) {
+        guard let pk = peaksFor(s.segment.source) else { drawWave(s, wr, dirty: dirty); return }
+        let start = s.segment.range.start.seconds + delta
+        drawPeaks(pk, sourceStart: start, sourcePerPoint: Double(1 / pps), originX: s.x0, rect: wr, dirty: dirty,
+                  color: s.added ? addedTint.withAlphaComponent(0.95) : p.nsFG.withAlphaComponent(p.dark ? 0.55 : 0.45))
+    }
+
+    /// Tepe değerlerinden dalga biçimi: `originX` noktası kaynağın `sourceStart` anı
+    func drawPeaks(_ pk: MediaPeaks, sourceStart: Double, sourcePerPoint: Double, originX: CGFloat, rect wr: NSRect,
+                   dirty: NSRect, color: NSColor) {
+        guard wr.height > 4 else { return }
+        let lo = max(wr.minX + 2, dirty.minX), hi = min(wr.maxX - 2, dirty.maxX)
+        guard hi > lo, !pk.peaks.isEmpty else { return }
+        let mid = wr.midY
+        let usable = wr.height - 6
+        color.setFill()
+        let path = NSBezierPath()
+        let n = pk.peaks.count
+        var px = (lo / 2).rounded(.down) * 2
+        while px < hi {
+            let s0 = sourceStart + Double(px - originX) * sourcePerPoint
+            let s1 = s0 + 2 * sourcePerPoint
+            let a = max(0, min(n - 1, Int(s0 * pk.binsPerSecond)))
+            let b = max(a, min(n - 1, Int(s1 * pk.binsPerSecond)))
+            var m: Float = 0
+            if s1 > 0 { for k in a...b { m = max(m, pk.peaks[k]) } }
+            let h = max(1, max(0.02, CGFloat(m)) * usable)
+            path.appendRect(NSRect(x: px, y: mid - h / 2, width: 1.2, height: h))
+            px += 2
+        }
+        path.fill()
+    }
+
     private func drawPlus(_ r: NSRect) {
         guard r.intersects(visibleRect) else { return }
         let circle = NSBezierPath(ovalIn: r)
@@ -643,7 +1001,12 @@ private final class FilesMediaThumb: NSObject {
     }
 
     private func drawSelection(_ track: NSRect) {
-        guard let r = selectionRect, let sel = state?.selection else { return }
+        drawSelectionBand(track)
+        drawSelectionPill()
+    }
+
+    private func drawSelectionBand(_ track: NSRect) {
+        guard let r = selectionRect else { return }
         p.nsAccent.withAlphaComponent(p.dark ? 0.22 : 0.18).setFill()
         r.fill(using: .sourceOver)
         p.nsAccent.setFill()
@@ -655,14 +1018,23 @@ private final class FilesMediaThumb: NSObject {
         }
         NSRect(x: r.minX, y: r.minY - 1, width: r.width, height: 1.5).fill()
         NSRect(x: r.minX, y: r.maxY - 0.5, width: r.width, height: 1.5).fill()
+    }
+
+    private func drawSelectionPill() {
+        guard let r = selectionRect, let sel = state?.selection else { return }
         // Uzunluk: cetvelde hap
-        let text = FilesMediaEditor.length(sel.duration.seconds)
+        drawPill(FilesMediaEditor.length(sel.duration.seconds), centerX: r.midX, clampToVisible: true)
+    }
+
+    /// Cetveldeki vurgu renkli hap
+    func drawPill(_ text: String, centerX: CGFloat, clampToVisible: Bool = false) {
         let attr: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold),
             .foregroundColor: (p.theme == .windows && p.dark) ? NSColor.black : NSColor.white]
         let sz = (text as NSString).size(withAttributes: attr)
         let pw = sz.width + 12
-        let px = min(max(r.midX - pw / 2, visibleRect.minX + 2), visibleRect.maxX - pw - 2)
+        var px = centerX - pw / 2
+        if clampToVisible { px = min(max(px, visibleRect.minX + 2), visibleRect.maxX - pw - 2) }
         let pill = NSRect(x: px, y: 3, width: pw, height: 16)
         p.nsAccent.setFill()
         NSBezierPath(roundedRect: pill, xRadius: 8, yRadius: 8).fill()
@@ -708,6 +1080,46 @@ private final class FilesMediaThumb: NSObject {
         (text as NSString).draw(at: NSPoint(x: pill.minX + 6, y: pill.minY + (16 - sz.height) / 2), withAttributes: attr)
     }
 
+    /// Ana izde kaydırma: kaynağın iki uçta kalan kısmı ince çerçeve, kayma ve yeni giriş cetvelde
+    private func drawSlipPreview(_ track: NSRect) {
+        guard case .slip(let s, _) = drag, let sp = slipPreview, sp.id == s.id,
+              let lim = project?.slipLimits(s.id) else { return }
+        let r = blockRect(s)
+        let k = sourcePerTimeline(s)
+        let before = CGFloat((sp.delta - lim.lowerBound) / k) * pps
+        let after = CGFloat((lim.upperBound - sp.delta) / k) * pps
+        drawGhost(NSRect(x: r.minX - before, y: r.minY - 3, width: r.width + before + after, height: r.height + 6), window: r)
+        let inPoint = s.segment.range.start.seconds + sp.delta
+        drawPill(Self.signed(sp.delta) + "  ·  " + FilesMediaEditor.clock(inPoint), centerX: r.midX, clampToVisible: true)
+    }
+
+    /// Kaynağın tamamı: kesik çizgili çerçeve; kullanılan pencere vurgulu
+    func drawGhost(_ g: NSRect, window r: NSRect) {
+        let path = NSBezierPath(roundedRect: g, xRadius: radius + 1, yRadius: radius + 1)
+        p.nsAccent.withAlphaComponent(0.10).setFill()
+        path.fill()
+        p.nsAccent.withAlphaComponent(0.85).setStroke()
+        path.lineWidth = 1
+        path.setLineDash([4, 3], count: 2, phase: 0)
+        path.stroke()
+        let w = NSBezierPath(roundedRect: r.insetBy(dx: 1, dy: 1), xRadius: radius - 1, yRadius: radius - 1)
+        p.nsAccent.setStroke()
+        w.lineWidth = 2
+        w.stroke()
+    }
+
+    /// "+1,20 sn" / "−0,40 sn"
+    static func signed(_ s: Double) -> String {
+        let f = NumberFormatter()
+        f.minimumFractionDigits = 2
+        f.maximumFractionDigits = 2
+        f.minimumIntegerDigits = 1
+        f.locale = AppLanguage.active.locale
+        let v = abs(s) < 0.005 ? 0 : s
+        let n = f.string(from: NSNumber(value: abs(v))) ?? String(format: "%.2f", abs(v))
+        return (v > 0 ? "+" : (v < 0 ? "−" : "±")) + n + " " + L("sn")
+    }
+
     private func drawReorder(_ track: NSRect) {
         guard case .reorder(let s) = drag else { return }
         let r = blockRect(s)
@@ -749,15 +1161,21 @@ private final class FilesMediaThumb: NSObject {
     override func resetCursorRects() {
         let vr = visibleRect
         let t = trackRect
+        let rowsTop = isBroll ? Self.rulerH : 0
         for s in segs {
             for ex in [s.x0, s.x1] where ex > vr.minX - 6 && ex < vr.maxX + 6 {
-                addCursorRect(NSRect(x: ex - 5, y: t.minY + Self.stripH, width: 10, height: t.height - Self.stripH), cursor: .resizeLeftRight)
+                let r = NSRect(x: ex - 5, y: t.minY + Self.stripH, width: 10, height: t.height - Self.stripH)
+                let c = NSRect(x: r.minX, y: max(r.minY, rowsTop), width: r.width, height: r.maxY - max(r.minY, rowsTop))
+                if c.height > 0 { addCursorRect(c, cursor: .resizeLeftRight) }
             }
-            let strip = NSRect(x: s.x0 + 6, y: t.minY, width: max(0, s.x1 - s.x0 - 12), height: Self.stripH)
-            if strip.width > 0, segs.count > 1 { addCursorRect(strip.intersection(vr), cursor: .openHand) }
+            let strip = NSRect(x: s.x0 + 6, y: max(t.minY, rowsTop), width: max(0, s.x1 - s.x0 - 12),
+                               height: max(0, t.minY + Self.stripH - max(t.minY, rowsTop)))
+            let visibleStrip = strip.intersection(vr)     // görünmüyorsa boş (null): addCursorRect'e verilmez
+            if !visibleStrip.isEmpty, segs.count > 1 { addCursorRect(visibleStrip, cursor: .openHand) }
         }
         addCursorRect(startPlusRect, cursor: .pointingHand)
         addCursorRect(endPlusRect, cursor: .pointingHand)
+        if isBroll { addLayerCursorRects(vr) }
     }
 
     // MARK: Fare
@@ -778,20 +1196,32 @@ private final class FilesMediaThumb: NSObject {
 
     func segment(at x: CGFloat) -> Seg? { segs.first { x >= $0.x0 && x <= $0.x1 } }
 
+    /// Kaydırma (slip) başlatılabilir mi: kaydırma aracı ya da ⌥, görüntülü / sesli kaynak (görsel değil)
+    private func wantsSlip(_ event: NSEvent) -> Bool {
+        tool == .slip || event.modifierFlags.contains(.option)
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let ed = editor, project != nil, ed.state.overlay == nil else { return }
         let pt = convert(event.locationInWindow, from: nil)
-        if isBroll, let i = transitionHit(pt) {
+        let t = trackRect
+        let inMain = !isBroll || (pt.y >= max(t.minY, Self.rulerH) && pt.y <= t.maxY)
+        if inMain, let i = transitionHit(pt) {
             ed.showTransitionPopover(afterIndex: i, rect: transitionRect(i), in: self)
             return
         }
-        if startPlusRect.contains(pt) { ed.addClip(atStart: true); return }
-        if endPlusRect.contains(pt) { ed.addClip(atStart: false); return }
+        if inMain, startPlusRect.contains(pt) { ed.addClip(atStart: true); return }
+        if inMain, endPlusRect.contains(pt) { ed.addClip(atStart: false); return }
         if ed.state.isPlaying, pt.y >= Self.rulerH { ed.pause() }
-        let t = trackRect
-        if pt.y < Self.rulerH + 4 || pt.y > t.maxY {
+        // Cetvel (sıradan projede altındaki 4 nokta da); B-roll'da cetvelin altı satırlara ait (kaydırılmış bir
+        // öğe orada olabilir)
+        if pt.y < Self.rulerH + (isBroll ? 0 : 4) || (!isBroll && pt.y > t.maxY) {
             drag = .scrub
             ed.seek(CMTime(seconds: time(at: pt.x), preferredTimescale: 600))
+            return
+        }
+        if isBroll, !inMain {
+            layerMouseDown(pt, event)
             return
         }
         if let r = selectionRect {
@@ -805,7 +1235,11 @@ private final class FilesMediaThumb: NSObject {
         }
         if let s = segment(at: pt.x) {
             let inStrip = pt.y < t.minY + Self.stripH
-            drag = .pending(seg: s, start: pt, reorder: inStrip || event.modifierFlags.contains(.option))
+            if !inStrip, wantsSlip(event), project?.slipLimits(s.id) != nil {
+                drag = .pendingSlip(seg: s, start: pt)
+                return
+            }
+            drag = .pending(seg: s, start: pt, reorder: inStrip)
         } else {
             drag = .pending(seg: nil, start: pt, reorder: false)
         }
@@ -843,14 +1277,55 @@ private final class FilesMediaThumb: NSObject {
                 ed.state.selection = CMTimeRange(start: sel.start, end: max(tt, sel.start + minLen))
             }
         case .trim(let s, let left, let startX):
-            trimPreview = (s.id, trimmedRange(s, left: left, dx: pt.x - startX, frame: p.frameDuration))
+            let r = trimmedRange(s, left: left, dx: pt.x - startX, frame: p.frameDuration)
+            trimPreview = (s.id, r)
+            // Sona doğru uzatırken belge genişlesin (kaynağın sonuna kadar görünsün)
+            if !left {
+                let k = CGFloat(1 / sourcePerTimeline(s))
+                let edge = blockRect(s).maxX + CGFloat((r.end - s.segment.range.end).seconds) * pps * k
+                ensureDragWidth(edge + Self.padR)
+            }
             setNeedsDisplay(visibleRect)
         case .reorder:
             reorderX = pt.x
             insertionIndex = nearestBoundary(pt.x)
             setNeedsDisplay(visibleRect)
+        case .pendingSlip(let s, let start):
+            guard abs(pt.x - start.x) > 2 else { return }
+            drag = .slip(seg: s, startX: start.x)
+            slipPreview = (s.id, 0)
+            ed.state.selectedID = s.id
+            mouseDragged(with: event)
+            return
+        case .slip(let s, let startX):
+            let d = slipDelta(s, dx: pt.x - startX)
+            if slipPreview?.delta != d {
+                slipPreview = (s.id, d)
+                ed.slipPreviewChanged(source: s.segment.source, at: s.segment.range.start.seconds + d,
+                                      fill: p.isBroll)
+            }
+            setNeedsDisplay(visibleRect)
+            return     // kaydırırken sayfa kaymaz
+        case .pendingItem, .item, .pendingEmpty:
+            layerMouseDragged(pt, event)
+            return
         }
         autoscroll(with: event)
+    }
+
+    /// Ana izde kaydırma: ekrandaki kayma `dx` → kaynak saniyesi (sağa sürükle = daha erken kısım; DaVinci gibi),
+    /// hızla çarpılır (eğride ortalama hız), sınırlanır
+    func slipDelta(_ s: Seg, dx: CGFloat) -> Double {
+        guard let lim = project?.slipLimits(s.id) else { return 0 }
+        let d = -Double(dx / pps) * sourcePerTimeline(s)
+        return max(lim.lowerBound, min(lim.upperBound, d))
+    }
+
+    /// Sürüklerken belgeyi geçici olarak genişlet
+    func ensureDragWidth(_ w: CGFloat) {
+        guard w > frame.width else { return }
+        dragWidth = w
+        setFrameSize(NSSize(width: w.rounded(.up), height: frame.height))
     }
 
     /// Kırpılmış kaynak aralığı: en az bir kare; sol kenar 0'dan, sağ kenar kaynağın sonundan öteye gitmez
@@ -873,10 +1348,15 @@ private final class FilesMediaThumb: NSObject {
         let pt = convert(event.locationInWindow, from: nil)
         let d = drag
         drag = .none
+        if dragWidth > 0 { dragWidth = 0; relayout(keep: true) }
         switch d {
         case .pending(let s, _, _):
             // Tık: parçayı seç (boşlukta seçimi bırak), aralık seçimini kaldır, oraya git
-            ed.state.selectedID = s?.id
+            ed.select(s?.id)
+            ed.state.selection = nil
+            ed.seek(CMTime(seconds: time(at: pt.x), preferredTimescale: 600))
+        case .pendingSlip(let s, _):
+            ed.select(s.id)
             ed.state.selection = nil
             ed.seek(CMTime(seconds: time(at: pt.x), preferredTimescale: 600))
         case .select:
@@ -896,8 +1376,16 @@ private final class FilesMediaThumb: NSObject {
             if let target, target != s.index, target != s.index + 1 {
                 // Sınır sırası → taşındıktan sonraki sıra (motor parçayı önce çıkarır)
                 ed.move(s.id, to: target > s.index ? target - 1 : target)
-                ed.state.selectedID = s.id
+                ed.select(s.id)
             }
+        case .slip(let s, _):
+            let sp = slipPreview
+            slipPreview = nil
+            ed.slipPreviewEnded()
+            setNeedsDisplay(visibleRect)
+            if let sp, sp.id == s.id, abs(sp.delta) > 1e-6 { ed.slip(s.id, by: sp.delta) }
+        case .pendingItem, .item, .pendingEmpty:
+            layerMouseUp(pt, d)
         default:
             break
         }
@@ -911,36 +1399,79 @@ private final class FilesMediaThumb: NSObject {
         DispatchQueue.main.async { MainActor.assumeIsolated { self.zoomAnchor = nil } }
     }
 
+    /// Sağ tık menüsü: altındaki parça / öğe için
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let ed = editor, project != nil, ed.state.overlay == nil else { return nil }
+        return contextMenu(at: convert(event.locationInWindow, from: nil))
+    }
+
     // MARK: Bırakma
 
-    private func droppedURLs(_ info: NSDraggingInfo) -> [URL] {
+    private func droppedURLs(_ info: NSDraggingInfo, filter: (URL) -> Bool) -> [URL] {
         let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return urls.filter { editor?.canInsert($0) ?? FilesMediaEditor.canEdit($0) }
+        return urls.filter(filter)
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard project != nil, editor?.state.overlay == nil, !droppedURLs(sender).isEmpty else {
-            if insertionIndex != nil { insertionIndex = nil; setNeedsDisplay(visibleRect) }
-            return []
+        let pt = convert(sender.draggingLocation, from: nil)
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return dragUpdated(urls: urls, at: pt) ? .copy : []
+    }
+
+    /// Bırakma hedefini güncelle (deneme düzeneği de çağırır). true: bırakılabilir
+    @discardableResult
+    func dragUpdated(urls: [URL], at pt: NSPoint) -> Bool {
+        guard project != nil, editor?.state.overlay == nil else { clearDrop(); return false }
+        if isBroll, let target = layerDropTarget(at: pt) {
+            let ok = urls.contains { editor?.canAddToLayer($0, kind: target.kind) ?? false }
+            if !ok { clearDrop(); return false }
+            if insertionIndex != nil { insertionIndex = nil }
+            if target != dropTarget { dropTarget = target; setNeedsDisplay(visibleRect) }
+            return true
         }
-        let i = nearestBoundary(convert(sender.draggingLocation, from: nil).x)
+        if dropTarget != nil { dropTarget = nil; setNeedsDisplay(visibleRect) }
+        guard urls.contains(where: { editor?.canInsert($0) ?? FilesMediaEditor.canEdit($0) }) else { clearDrop(); return false }
+        let i = nearestBoundary(pt.x)
         if i != insertionIndex { insertionIndex = i; setNeedsDisplay(visibleRect) }
-        return .copy
+        return true
+    }
+
+    private func clearDrop() {
+        if insertionIndex != nil || dropTarget != nil {
+            insertionIndex = nil
+            dropTarget = nil
+            setNeedsDisplay(visibleRect)
+        }
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
-        insertionIndex = nil
-        setNeedsDisplay(visibleRect)
+        clearDrop()
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let urls = droppedURLs(sender)
-        let i = insertionIndex ?? nearestBoundary(convert(sender.draggingLocation, from: nil).x)
-        insertionIndex = nil
-        setNeedsDisplay(visibleRect)
-        guard !urls.isEmpty, let ed = editor else { return false }
+        let pt = convert(sender.draggingLocation, from: nil)
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return performDrop(urls: urls, at: pt)
+    }
+
+    /// Bırak (deneme düzeneği de çağırır)
+    @discardableResult
+    func performDrop(urls all: [URL], at pt: NSPoint) -> Bool {
+        guard let ed = editor else { clearDrop(); return false }
+        if isBroll, let target = dropTarget ?? layerDropTarget(at: pt) {
+            clearDrop()
+            let urls = all.filter { ed.canAddToLayer($0, kind: target.kind) }
+            guard !urls.isEmpty else { return false }
+            ed.addToLayer(urls, kind: target.kind, track: target.track, newTrack: target.newTrack,
+                          at: CMTime(seconds: target.time, preferredTimescale: 6000))
+            return true
+        }
+        let urls = all.filter { ed.canInsert($0) }
+        let i = insertionIndex ?? nearestBoundary(pt.x)
+        clearDrop()
+        guard !urls.isEmpty else { return false }
         ed.insert(urls, at: i)
         return true
     }
@@ -965,14 +1496,14 @@ private final class FilesMediaThumb: NSObject {
     }
 
     func transitionHit(_ pt: NSPoint) -> Int? {
-        guard segs.count > 1 else { return nil }
+        guard isBroll, segs.count > 1 else { return nil }
         for i in 0..<(segs.count - 1) where transitionRect(i).insetBy(dx: -3, dy: -3).contains(pt) { return i }
         return nil
     }
 
     private static var symbolCache: [String: NSImage] = [:]
 
-    private func symbol(_ name: String, _ color: NSColor, size: CGFloat) -> NSImage? {
+    func symbol(_ name: String, _ color: NSColor, size: CGFloat) -> NSImage? {
         let key = "\(name)#\(color.description)#\(size)"
         if let i = Self.symbolCache[key] { return i }
         guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -1033,7 +1564,7 @@ private final class FilesMediaThumb: NSObject {
             }
         } else {
             label = clip.speed.title
-            // Hız eğrisi: 0,25×…4× logaritmik
+            // Hız eğrisi: 0,25×…4× logaritmik (kaydırılırken eğri tabanıyla birlikte kayar: şekli aynı kalır)
             let path = NSBezierPath()
             let n = max(2, Int(r.width / 4))
             let base = clip.rampBase.duration.seconds > 0 ? clip.rampBase : s.segment.range

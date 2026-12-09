@@ -16,6 +16,26 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.8.0", items: [
+            ("B-roll düzenleyicide katmanlar: ana izin üstüne görsel, video ve yazı katmanları, altına ses katmanları; ekledikçe satırlar açılır. Öğeleri taşı, kırp, böl, sil; kenarlara ve oynatma çizgisine yapışır",
+             "Layers in the B-roll editor: picture, video and title layers above the main track and audio layers below it; rows open as you add. Move, trim, split and delete items; they snap to edges and to the playhead"),
+            ("Her katmanın kendi ses düzeyi, sessiz ve gizle düğmesi var; kliplerin kendi sesi ve geçiş sesleri de ayrı ayrı ayarlanır",
+             "Every layer has its own volume, mute and hide; the clips' own audio and the transition sounds have their own controls too"),
+            ("Kaydırma aracı (Y ya da ⌥ ile sürükle): kısaltılmış klip yerinde ve aynı uzunlukta kalır, videonun hangi kısmını göstereceğini sağa sola kaydırırsın. Tam uzunluk, klibi tek adımda videonun tamamına getirir",
+             "Slip tool (Y, or drag with ⌥): a shortened clip keeps its place and length while you slide which part of the video it shows. Full length brings a clip back to its whole video in one step"),
+            ("Yazılar: 14 hazır hareketli tasarım (Büyük başlık, Yığın, Alt bant, Daktilo, Neon, Çıkartma…); birini seç, sonra yazılarını, yazı tipini, boyutunu, renklerini ve yerini değiştir",
+             "Titles: 14 ready-made animated designs (Big title, Stack, Lower third, Typewriter, Neon, Sticker…); pick one, then change its texts, font, size, colours and position"),
+            ("Geçişlere kendiliğinden ses eklenir (vuş, kırbaç, yanma, flaş, glitch…); geçiş başına başka bir ses ya da sessiz seçilebilir",
+             "Transitions get a sound automatically (whoosh, whip, burn, flash, glitch…); choose another sound or none for each transition"),
+            ("Yanma geçişinin yerine Film yanığı: film makarasının sonundaki gibi, kareyi kaplayıp titreşen bulanık kırmızı ve turuncu ışık",
+             "Film burn replaces Burn: out-of-focus red and orange light flickering across the frame, like the end of a film roll"),
+            ("Dosyalar önizlemesi: ⌥ + fare tekerleği ya da iki parmakla kıstırma fotoğrafı ve videoyu işaretçiye doğru yakınlaştırır; kaydırarak ya da sürükleyerek gez, çift tıkla geri dön",
+             "Files preview: ⌥ + scroll wheel or a pinch zooms pictures and videos toward the pointer; scroll or drag to move around, double-click to go back"),
+            ("Dosyalar: yol çubuğundaki bir klasöre orta tuşla (ya da ⌘ ile) tıklayınca klasör yandaki yeni sekmede açılır",
+             "Files: middle-click (or ⌘-click) a folder in the path bar to open it in a new tab next to the current one"),
+            ("Video düzenleyici: bir parçayı ⌥ ile sürüklemek artık içini kaydırır; yerini değiştirmek için üstündeki ince şeritten sürükle",
+             "Video editor: dragging a clip with ⌥ now slips it; to reorder, drag it by the thin strip at its top")
+        ]),
         ChangelogEntry(version: "4.7.0", items: [
             ("B-roll video: Dosyalar'da görsel ve videoları seç, sağ tıkla › B-roll video oluştur…; Missing geçişli kısa bir video kurgular, hepsi internetsiz, Mac'inde",
              "B-roll video: select pictures and videos in Files, right-click › Create B-roll Video… and Missing edits a short video with transitions, all offline on your Mac"),

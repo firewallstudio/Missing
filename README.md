@@ -119,10 +119,10 @@ Missing's own file window, separate from Finder. Open it from **Settings › Fil
 
 - **Four themes:** Missing, Finder, Windows and Glass. All follow the system's light or dark mode.
 - **Views:** list (**⌘1**), icons with real thumbnails (**⌘2**) and columns (**⌘3**). **⇧⌘P** opens a preview pane on the right.
-- **Tabs:** **⌘T** opens one; a middle-click or **⌘W** closes it. **⌘"** (**⌘`** on US keyboards) shows your tabs as cards, like ⌘Tab.
+- **Tabs:** **⌘T** opens one; a middle-click or **⌘W** closes it. A middle-click or **⌘**-click on a folder in the path bar opens it in a new tab next to the current one. **⌘"** (**⌘`** on US keyboards) shows your tabs as cards, like ⌘Tab.
 - **Address bar:** click the path or press **⌘L** and type a folder. **⇧⌘G** goes to a folder.
 - **Search (⌘Space):** opens file search in the folder you are in; **Tab** widens it to the whole Mac.
-- **Preview (Space):** a preview window in the theme's style that does not take focus, so the arrow keys keep moving the selection.
+- **Preview (Space):** a preview window in the theme's style that does not take focus, so the arrow keys keep moving the selection. Pinch, or **⌥** + scroll wheel, zooms a picture or a video toward the pointer; double-click goes back.
 - **Mark up photos:** pen, highlighter, arrow, rectangle, ellipse and text, with undo. Save over the original (it goes to the Trash) or as a new file next to it.
 - **Audio and video editor:** cut, trim, split, reorder and join clips on a timeline. Save over the original, as a new file, or export as MP4 (H.264 or HEVC), MOV, M4A, WAV, AIFF or CAF. Cuts that stay in the same format are written without re-encoding.
 - **Rename many at once:** select two or more items and choose Rename. They become `name-1`, `name-2`, … in the order you see them, each keeping its extension, with a preview before you confirm. One **⌘Z** undoes the whole rename.
@@ -137,15 +137,23 @@ Two options, both off at first: **Finder in the Dock** opens Files when you clic
 
 ## B-roll videos
 
-<div align="center"><img src="docs/images/en/broll.gif" alt="Animation: the Create B-roll Video window with its transition cards playing, then the finished video cutting between invented pictures and a clip with Burn, Seamless, Whip pan and Glitch, then the result in the editor with a marker for each transition" width="600"></div>
+<div align="center"><img src="docs/images/en/broll.gif" alt="Animation: the Create B-roll Video window with its transition cards playing, then the finished video cutting between invented pictures and a clip with Film burn, Seamless, Whip pan and Glitch, then the result in the editor with a marker for each transition" width="600"></div>
 
 Select two or more pictures and videos in Files, right-click and choose **Create B-roll Video…**. Missing edits them into a short video with transitions, on your Mac, without the internet.
 
-- **Transitions:** Dissolve, Burn, Seamless, Whip pan, Zoom punch, Light leak, Flash, Glitch, Spin or Cut everywhere, or **Mixed**. Each card plays the transition live on your first two items.
+- **Transitions:** Dissolve, Film burn, Seamless, Whip pan, Zoom punch, Light leak, Flash, Glitch, Spin or Cut everywhere, or **Mixed**. Each card plays the transition live on your first two items.
 - **Format and pace:** horizontal, vertical or square; Calm, Balanced or Quick.
 - **The edit is automatic:** pictures slowly zoom or pan, and neighbours never move the same way. From each video Missing takes its best few seconds, the sharpest and liveliest part, and speeds up into and out of energetic transitions.
-- **Then it is yours:** the result opens in the editor clip by clip. Click a transition marker to change it or its length; change a clip's speed, a picture's duration and motion; add and remove clips; **Reshuffle** for a new mix; turn the clips' own audio on or off.
+- **Then it is yours:** the result opens in the editor clip by clip. Click a transition marker to change it or its length; change a clip's speed, a picture's duration and motion; add and remove clips; **Reshuffle** for a new mix.
+- **Layers:** add pictures, videos and titles on layers above the main track and sounds on layers below it; rows open as you add. Move, trim and split the items; they snap to edges and to the playhead. Every layer has its own volume, mute and hide, and so do the clips' own audio and the transition sounds.
+- **Slip and full length:** with the slip tool (**Y**, or drag with **⌥**) a shortened clip keeps its place and length while you slide which part of the video it shows. **Full length** brings a clip back to its whole video in one step.
+- **Titles:** 14 ready-made animated designs, from a big title and a lower third to a typewriter, neon and a sticker. Pick one, then change its texts, font, size, colours and position.
+- **Transition sounds:** each transition gets a matching sound (a whoosh, a whip, a burn, a flash…). Pick another one or none for a single transition, or turn them all down.
 - **Save** writes a new `B-roll.mp4` next to the first file. The originals are not touched.
+
+<div align="center"><img src="docs/images/en/broll-editor.png" alt="The B-roll editor: two title and picture layers above the main track with its transition markers, a row of transition sounds and two audio layers below, each with its own volume, and the title panel open beside the picture" width="640"></div>
+
+<div align="center"><img src="docs/images/en/broll-titles.png" alt="The title designs: Big title, Stack, Lower third, Typewriter, Word by word, Elegant, Frame, Neon, Glitch, Sticker, Quote, Place and date, Ticker and Highlight" width="640"></div>
 
 It has its own switch under Files window in Settings › Features.
 

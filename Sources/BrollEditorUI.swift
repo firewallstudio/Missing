@@ -29,19 +29,37 @@ struct FilesBrollBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
-            canvasMenu
-            audioToggle
-            divider
-            transitionsMenu
-            if settings.style == nil && project.segments.count > 1 {
-                chip("shuffle", L("Yeniden karıştır"), help: L("Geçişleri yeniden dağıt")) { project.reshuffle() }
-            }
-            Spacer(minLength: 8)
-            clipControls
+        // Dar pencerede ekle düğmeleri yalnız simge, dosya adı gizli
+        ViewThatFits(in: .horizontal) {
+            row(compact: false)
+            row(compact: true)
         }
         .padding(.horizontal, 16)
         .frame(height: Self.height)
+    }
+
+    private func row(compact: Bool) -> some View {
+        HStack(spacing: 6) {
+            canvasMenu
+            transitionsMenu
+            if settings.style == nil && project.segments.count > 1 {
+                chip("shuffle", compact ? nil : L("Yeniden karıştır"), help: L("Geçişleri yeniden dağıt")) { project.reshuffle() }
+            }
+            divider
+            chip("photo.badge.plus", compact ? nil : L("Medya"),
+                 help: L("Oynatma başına görsel ya da video katmanı ekle. Dosyayı ana izin üstüne sürükleyerek de eklersin")) {
+                editor.addLayerFiles(.video)
+            }
+            chip("waveform.badge.plus", compact ? nil : L("Ses"),
+                 help: L("Oynatma başına ses katmanı ekle. Dosyayı ana izin altına sürükleyerek de eklersin")) {
+                editor.addLayerFiles(.audio)
+            }
+            chip("textformat", compact ? nil : L("Yazı"), help: L("Hazır yazı tasarımlarından birini oynatma başına ekle")) {
+                editor.showTitleGallery()
+            }
+            Spacer(minLength: 8)
+            clipControls(compact: compact)
+        }
     }
 
     private var divider: some View {
@@ -56,15 +74,6 @@ struct FilesBrollBar: View {
         }
     }
 
-    private var audioToggle: some View {
-        Button { project.setClipAudio(!settings.clipAudio) } label: {
-            chipLabel(settings.clipAudio ? "speaker.wave.2.fill" : "speaker.slash", L("Klip sesleri"), on: settings.clipAudio)
-        }
-        .buttonStyle(.plain)
-        .help(settings.clipAudio ? L("Videoların sesi geçişlerde birbirine karışarak duyulur") : L("Videoların sesi kapalı"))
-        .accessibilityAddTraits(settings.clipAudio ? .isSelected : [])
-    }
-
     private var transitionsMenu: some View {
         menuChip(settings.style?.symbol ?? "sparkles", L("Geçişler") + ": " + (settings.style?.title ?? L("Karışık")),
                  help: L("Bütün geçişler. Tek bir geçişi değiştirmek için çizelgedeki işarete tıkla")) {
@@ -77,26 +86,51 @@ struct FilesBrollBar: View {
 
     // MARK: Seçili parça
 
-    @ViewBuilder private var clipControls: some View {
+    @ViewBuilder private func clipControls(compact: Bool) -> some View {
         if let seg = selected, let clip = seg.clip {
-            Text(seg.source.lastPathComponent)
-                .font(.system(size: 11.5))
-                .foregroundStyle(p.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: 180, alignment: .trailing)
+            if !compact {
+                Text(seg.source.lastPathComponent)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(p.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 160, alignment: .trailing)
+            }
             if clip.isStill {
                 durationMenu(seg)
                 motionMenu(seg, clip)
             } else {
                 speedMenu(seg, clip)
+                fullLengthChip(seg, compact: compact)
             }
-        } else {
+        } else if let (_, it) = editor.selectedItem {
+            // Katman öğesi: ayarları sahnenin yanındaki panelde
+            Text(it.title?.preset.title ?? it.media?.source.lastPathComponent ?? "")
+                .font(.system(size: 11.5))
+                .foregroundStyle(p.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: compact ? 120 : 220, alignment: .trailing)
+        } else if !compact {
             Text(L("Hızı ya da hareketi değiştirmek için bir parça seç"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(p.secondary.opacity(0.8))
                 .lineLimit(1)
         }
+    }
+
+    /// Kaynağın tamamı: kısaltılmış videoyu tek adımda tam uzunluğuna getir
+    @ViewBuilder private func fullLengthChip(_ seg: MediaSegment, compact: Bool) -> some View {
+        let full = project.source(for: seg).map { src -> Bool in
+            let whole = src.videoTimeRange.duration > .zero ? src.videoTimeRange : CMTimeRange(start: .zero, duration: src.duration)
+            return abs(seg.range.start.seconds - whole.start.seconds) < 0.02 && abs(seg.range.end.seconds - whole.end.seconds) < 0.02
+        } ?? true
+        chip("arrow.left.and.right", compact ? nil : L("Tam uzunluk"),
+             help: L("Videonun tamamını kullan. Kısaltılmış parçayı tek adımda tam uzunluğuna getirir")) {
+            project.useFullSource(seg.id)
+        }
+        .disabled(full)
+        .opacity(full ? 0.45 : 1)
     }
 
     static let stillDurations: [Double] = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
@@ -151,10 +185,10 @@ struct FilesBrollBar: View {
         return (f.string(from: NSNumber(value: s)) ?? "\(s)") + " " + L("sn")
     }
 
-    private func chipLabel(_ symbol: String, _ title: String, on: Bool = false, chevron: Bool = false) -> some View {
+    private func chipLabel(_ symbol: String, _ title: String?, on: Bool = false, chevron: Bool = false) -> some View {
         HStack(spacing: 5) {
             Image(systemName: symbol).font(.system(size: 11, weight: .medium)).frame(width: 14)
-            Text(title).font(.system(size: 11.5)).lineLimit(1).fixedSize()
+            if let title { Text(title).font(.system(size: 11.5)).lineLimit(1).fixedSize() }
             if chevron { Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).opacity(0.6) }
         }
         .foregroundStyle(on ? Color(nsColor: p.brollInk) : p.fg.opacity(0.85))
@@ -165,10 +199,11 @@ struct FilesBrollBar: View {
         .contentShape(Rectangle())
     }
 
-    private func chip(_ symbol: String, _ title: String, help: String, _ action: @escaping () -> Void) -> some View {
+    private func chip(_ symbol: String, _ title: String?, help: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { chipLabel(symbol, title) }
             .buttonStyle(.plain)
             .help(help)
+            .accessibilityLabel(title ?? help)
     }
 }
 
@@ -209,6 +244,24 @@ struct FilesBrollBar: View {
         withExtendedLifetime(targets) {
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         }
+    }
+
+    /// Sağ tık menüsü (gösterilmeden kurulur; hedefler öğelerde tutulur). Eylemi olmayan öğe soluk
+    static func make(_ items: [Item]) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for it in items {
+            if it.isSeparator { menu.addItem(.separator()); continue }
+            let t = Target(it.action ?? {})
+            let mi = NSMenuItem(title: it.title, action: #selector(Target.run(_:)), keyEquivalent: "")
+            mi.target = t
+            mi.representedObject = t
+            mi.isEnabled = it.action != nil
+            mi.state = it.checked ? .on : .off
+            if let s = it.symbol { mi.image = NSImage(systemSymbolName: s, accessibilityDescription: nil) }
+            menu.addItem(mi)
+        }
+        return menu
     }
 }
 
@@ -252,6 +305,7 @@ struct FilesBrollTransitionPanel: View {
                     .frame(width: 44, alignment: .trailing)
             }
             .help(L("Kısa parçalarda geçiş kendiliğinden kısalır"))
+            soundRow(t)
             HStack {
                 Spacer()
                 Button(L("Hepsine uygula")) { project.setAllTransitions(transition) }
@@ -267,6 +321,45 @@ struct FilesBrollTransitionPanel: View {
     private func apply(_ t: BrollTransition) {
         guard t != transition else { return }
         project.setTransition(after: segmentID, t)
+    }
+
+    // MARK: Geçiş sesi
+
+    /// "Otomatik (Vuş)" / "Yok" / sesin adı
+    static func soundTitle(_ s: BrollSFXChoice, kind: BrollTransitionKind) -> String {
+        switch s {
+        case .auto:
+            if let k = BrollSFX.kind(for: kind) { return L("Otomatik") + " (" + k.title + ")" }
+            return L("Otomatik")
+        case .none: return L("Yok")
+        case .kind(let k): return k.title
+        }
+    }
+
+    private func soundRow(_ t: BrollTransition) -> some View {
+        HStack(spacing: 8) {
+            Text(L("Ses")).font(.system(size: 11.5)).foregroundStyle(p.secondary)
+            Spacer(minLength: 4)
+            Menu {
+                soundButton(L("Otomatik"), .auto, t.sound)
+                soundButton(L("Yok"), .none, t.sound)
+                Divider()
+                ForEach(BrollSFXKind.allCases) { k in soundButton(k.title, .kind(k), t.sound) }
+            } label: {
+                Text(Self.soundTitle(t.sound, kind: t.kind)).font(.system(size: 11.5))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+        .help(L("Geçişte çalan ses. Otomatik: geçişin türüne uyan ses"))
+    }
+
+    private func soundButton(_ title: String, _ s: BrollSFXChoice, _ cur: BrollSFXChoice) -> some View {
+        Button {
+            if s != transition.sound { project.setTransitionSound(after: segmentID, s) }
+        } label: {
+            if s == cur { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
     }
 
     private func kindButton(_ k: BrollTransitionKind, selected: Bool) -> some View {

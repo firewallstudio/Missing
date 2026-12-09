@@ -119,10 +119,10 @@ Missing'in Finder'dan ayrı, kendi dosya penceresi. **Ayarlar › Dosyalar**'dan
 
 - **Dört tema:** Missing, Finder, Windows ve Cam. Hepsi sistemin açık ya da koyu görünümüne uyar.
 - **Görünümler:** liste (**⌘1**), gerçek küçük resimli simgeler (**⌘2**) ve sütunlar (**⌘3**). **⇧⌘P** sağda bir önizleme bölmesi açar.
-- **Sekmeler:** **⌘T** yeni sekme açar; orta tuş ya da **⌘W** kapatır. **⌘"** (ABD klavyesinde **⌘`**) sekmeleri ⌘Tab gibi kartlarla gösterir.
+- **Sekmeler:** **⌘T** yeni sekme açar; orta tuş ya da **⌘W** kapatır. Yol çubuğundaki bir klasöre orta tuşla ya da **⌘** ile tıklamak onu yandaki yeni sekmede açar. **⌘"** (ABD klavyesinde **⌘`**) sekmeleri ⌘Tab gibi kartlarla gösterir.
 - **Adres çubuğu:** yola tıkla ya da **⌘L**'ye bas, bir klasör yaz. **⇧⌘G** bir klasöre gider.
 - **Arama (⌘Space):** dosya aramayı bulunduğun klasörde açar; **Tab** aramayı bütün Mac'e genişletir.
-- **Önizleme (Space):** temaya uyan bir önizleme penceresi; odağı almaz, oklar seçimi değiştirmeye devam eder.
+- **Önizleme (Space):** temaya uyan bir önizleme penceresi; odağı almaz, oklar seçimi değiştirmeye devam eder. İki parmakla kıstırmak ya da **⌥** + fare tekerleği fotoğrafı ve videoyu işaretçiye doğru yakınlaştırır; çift tık geri döndürür.
 - **Fotoğraf işaretleme:** kalem, fosforlu kalem, ok, dikdörtgen, elips ve yazı, geri almayla. Asıl dosyanın üstüne kaydet (eskisi Çöp Sepeti'ne gider) ya da yanına yeni dosya olarak.
 - **Ses ve video düzenleyici:** zaman çizelgesinde kes, kırp, böl, yer değiştir, birleştir. Asıl dosyanın üstüne, yeni dosya olarak kaydet ya da MP4 (H.264 veya HEVC), MOV, M4A, WAV, AIFF veya CAF olarak dışa aktar. Aynı biçimde kalan kesimler yeniden kodlanmadan yazılır.
 - **Toplu yeniden adlandırma:** iki ya da daha çok öğe seçip Yeniden adlandır'ı seç. Pencerede gördüğün sırayla `ad-1`, `ad-2`, … olurlar, her biri kendi uzantısını korur; onaylamadan önce önizlemesini görürsün. Tek bir **⌘Z** hepsini geri alır.
@@ -137,15 +137,23 @@ Missing'in Finder'dan ayrı, kendi dosya penceresi. **Ayarlar › Dosyalar**'dan
 
 ## B-roll videolar
 
-<div align="center"><img src="docs/images/tr/broll.gif" alt="Animasyon: B-roll video oluştur penceresi geçiş kartları oynarken, ardından uydurma resimler ve bir klip arasında Yanma, Kesintisiz, Hızlı kaydırma ve Glitch ile geçen hazır video, sonra her geçiş için bir işaretle düzenleyicideki sonuç" width="600"></div>
+<div align="center"><img src="docs/images/tr/broll.gif" alt="Animasyon: B-roll video oluştur penceresi geçiş kartları oynarken, ardından uydurma resimler ve bir klip arasında Film yanığı, Kesintisiz, Hızlı kaydırma ve Glitch ile geçen hazır video, sonra her geçiş için bir işaretle düzenleyicideki sonuç" width="600"></div>
 
 Dosyalar'da iki ya da daha çok görsel ve video seç, sağ tıkla, **B-roll video oluştur…**'u seç. Missing onları geçişli kısa bir videoya kurgular; Mac'inde, internetsiz.
 
-- **Geçişler:** her yerde Çözülme, Yanma, Kesintisiz, Hızlı kaydırma, Yakınlaşma, Işık sızması, Flaş, Glitch, Dönme ya da Kesme; veya **Karışık**. Her kart geçişi ilk iki öğende canlı oynatır.
+- **Geçişler:** her yerde Çözülme, Film yanığı, Kesintisiz, Hızlı kaydırma, Yakınlaşma, Işık sızması, Flaş, Glitch, Dönme ya da Kesme; veya **Karışık**. Her kart geçişi ilk iki öğende canlı oynatır.
 - **Biçim ve tempo:** yatay, dikey ya da kare; Sakin, Dengeli ya da Hızlı.
 - **Kurgu kendiliğinden:** görseller yavaşça yakınlaşır ya da kayar, yan yana iki görsel aynı hareketi yapmaz. Missing her videonun en iyi birkaç saniyesini, en net ve en hareketli kısmını alır; enerjik geçişlere hızlanarak girer ve çıkar.
-- **Sonrası senin:** sonuç düzenleyicide klip klip açılır. Bir geçiş işaretine tıklayıp geçişi ya da süresini değiştir; klibin hızını, görselin süresini ve hareketini değiştir; klip ekle ya da çıkar; yeni bir karışım için **Yeniden karıştır**; kliplerin kendi seslerini aç ya da kapat.
+- **Sonrası senin:** sonuç düzenleyicide klip klip açılır. Bir geçiş işaretine tıklayıp geçişi ya da süresini değiştir; klibin hızını, görselin süresini ve hareketini değiştir; klip ekle ya da çıkar; yeni bir karışım için **Yeniden karıştır**.
+- **Katmanlar:** ana izin üstündeki katmanlara görsel, video ve yazı, altındaki katmanlara ses ekle; ekledikçe satırlar açılır. Öğeleri taşı, kırp, böl; kenarlara ve oynatma çizgisine yapışırlar. Her katmanın kendi ses düzeyi, sessiz ve gizle düğmesi var; kliplerin kendi sesi ve geçiş sesleri de ayrı ayarlanır.
+- **Kaydırma ve tam uzunluk:** kaydırma aracıyla (**Y** ya da **⌥** ile sürükle) kısaltılmış klip yerinde ve aynı uzunlukta kalır; videonun hangi kısmını göstereceğini sağa sola kaydırırsın. **Tam uzunluk** klibi tek adımda videonun tamamına getirir.
+- **Yazılar:** büyük başlıktan alt banda, daktilodan neona ve çıkartmaya 14 hazır hareketli tasarım. Birini seç, sonra yazılarını, yazı tipini, boyutunu, renklerini ve yerini değiştir.
+- **Geçiş sesleri:** her geçişe ona uyan bir ses eklenir (vuş, kırbaç, yanma, flaş…). Tek bir geçiş için başka bir ses ya da sessiz seç, ya da hepsini birden kıs.
 - **Kaydet** ilk dosyanın yanına yeni bir `B-roll.mp4` yazar. Asıl dosyalara dokunulmaz.
+
+<div align="center"><img src="docs/images/tr/broll-editor.png" alt="B-roll düzenleyici: geçiş işaretli ana izin üstünde yazı ve görsel katmanları, altında geçiş sesleri satırı ve iki ses katmanı, her birinin kendi ses düzeyi, görüntünün yanında açık yazı paneli" width="640"></div>
+
+<div align="center"><img src="docs/images/tr/broll-titles.png" alt="Yazı tasarımları: Büyük başlık, Yığın, Alt bant, Daktilo, Kelime kelime, Zarif, Çerçeve, Neon, Parazit, Çıkartma, Alıntı, Yer ve tarih, Kayan yazı ve Fosforlu" width="640"></div>
 
 Ayarlar › Özellikler'de Dosyalar penceresinin altında kendi düğmesi var.
 

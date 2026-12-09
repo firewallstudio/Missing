@@ -123,57 +123,88 @@ final class BrollRenderer: @unchecked Sendable {
         context.clearCaches()
     }
 
-    // MARK: Yanma geçişinin gürültü alanı (tuval başına bir kez, küçük çözünürlükte)
+    // MARK: Film yanığı: yumuşak gürültü dokusu ve ısı rampası (bir kez üretilir)
 
-    func noiseField(_ canvas: CGSize, seed: Int) -> CIImage {
-        let key = "\(Int(canvas.width))x\(Int(canvas.height))#\(seed % 4)"
+    /// 512×512, çok düşük frekanslı gri gürültü (yarım hassasiyet kayan nokta: rampadan geçince basamak yapmasın).
+    /// Her kare grubu bu dokunun başka bir yerini, başka açıyla okur
+    func burnTexture() -> CIImage {
+        let key = "burn.texture"
         lock.lock()
         if let n = noise[key] { lock.unlock(); return n }
         lock.unlock()
-        let w = Int(canvas.width / 4), h = Int(canvas.height / 4)
-        let rect = CGRect(x: 0, y: 0, width: w, height: h)
+        let side = 512
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
         // Rastgele üretecin alfası da rastgele; renk ona bölünüp 1'i aşmasın diye alfa 1 yapılır
-        let random = CIFilter.randomGenerator().outputImage!.cropped(to: CGRect(x: 0, y: 0, width: 3200, height: 3200))
-            .settingAlphaOne(in: CGRect(x: 0, y: 0, width: 3200, height: 3200))
-        // Üç kat: iri, orta, ince. Her biri rastgele alanın küçük bir parçasının yumuşak büyütülmüşü
-        var sum: CIImage?
-        let octaves: [(Double, Double)] = [(9, 0.55), (26, 0.30), (70, 0.15)]
+        let random = CIFilter.randomGenerator().outputImage!.cropped(to: CGRect(x: 0, y: 0, width: 2048, height: 2048))
+            .settingAlphaOne(in: CGRect(x: 0, y: 0, width: 2048, height: 2048))
+        // Dört kat: iri bulutlar ağır basar, ince katlar yalnız kenarları canlandırır. Katlar işlemcide toplanır
+        // (bir kez, 512²): Core Image'da toplama alfayı da topluyor
+        let count = side * side
+        var acc = [Float](repeating: 0, count: count)
+        var layer = [Float](repeating: 0, count: count * 4)
+        let octaves: [(Double, Float)] = [(3, 0.42), (6, 0.30), (12, 0.18), (24, 0.10)]
         for (k, (cells, weight)) in octaves.enumerated() {
-            let cw = cells, ch = max(2, cells * Double(h) / Double(w))
-            let ox = Double((seed * 131 + k * 977) % 3000), oy = Double((seed * 71 + k * 389) % 3000)
-            let patch = random.cropped(to: CGRect(x: ox, y: oy, width: cw + 2, height: ch + 2))
-                .transformed(by: CGAffineTransform(translationX: -ox, y: -oy))
+            let ox = Double(97 + k * 389), oy = Double(211 + k * 613)
+            let patch = random.cropped(to: CGRect(x: ox, y: oy, width: cells + 4, height: cells + 4))
+                .transformed(by: CGAffineTransform(translationX: -ox - 2, y: -oy - 2))
+            let cell = Double(side) / cells
             let up = patch.samplingLinear()
-                .transformed(by: CGAffineTransform(scaleX: Double(w) / cw, y: Double(h) / ch))
+                .transformed(by: CGAffineTransform(scaleX: cell, y: cell))
                 .clampedToExtent()
-                .applyingGaussianBlur(sigma: Double(w) / cw * 0.45)
+                .applyingGaussianBlur(sigma: cell * 0.7)
                 .cropped(to: rect)
-            let gray = up.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: weight, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: weight, y: 0, z: 0, w: 0),
-                "inputBVector": CIVector(x: weight, y: 0, z: 0, w: 0),
-                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-            ])
-            sum = sum.map { BrollTransitions.opaque(gray.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: $0])) } ?? gray
+            layer.withUnsafeMutableBytes { p in
+                context.render(up, toBitmap: p.baseAddress!, rowBytes: side * 16, bounds: rect, format: .RGBAf, colorSpace: nil)
+            }
+            for i in 0..<count { acc[i] += weight * layer[i * 4] }
         }
-        // Karşıtlığı aç: ortalamalar 0,5 çevresinde toplanır
-        let stretched = (sum ?? CIImage(color: .gray)).applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: 1.6, y: 0, z: 0, w: 0),
-            "inputGVector": CIVector(x: 0, y: 1.6, z: 0, w: 0),
-            "inputBVector": CIVector(x: 0, y: 0, z: 1.6, w: 0),
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-            "inputBiasVector": CIVector(x: -0.3, y: -0.3, z: -0.3, w: 0),
-        ]).applyingFilter("CIColorClamp").cropped(to: rect)
-        var out = stretched
-        if let cg = context.createCGImage(stretched, from: rect, format: .RGBA8, colorSpace: nil) {
-            out = CIImage(cgImage: cg, options: [.colorSpace: NSNull()])
+        // Karşıtlığı aç: en düşük / en yüksek değerler 0…1'e yayılır
+        let lo = acc.min() ?? 0, hi = acc.max() ?? 1
+        let scale = 1 / max(1e-4, hi - lo)
+        var px = [Float](repeating: 1, count: count * 4)
+        for i in 0..<count {
+            let v = (acc[i] - lo) * scale
+            px[i * 4] = v; px[i * 4 + 1] = v; px[i * 4 + 2] = v
         }
-        let full = out.samplingLinear()
-            .transformed(by: CGAffineTransform(scaleX: canvas.width / Double(w), y: canvas.height / Double(h)))
-            .cropped(to: CGRect(origin: .zero, size: canvas))
-        lock.lock(); noise[key] = full; lock.unlock()
-        return full
+        let data = px.withUnsafeBufferPointer { Data(buffer: $0) }
+        let out = CIImage(bitmapData: data, bytesPerRow: side * 16, size: rect.size, format: .RGBAf, colorSpace: nil)
+        lock.lock(); noise[key] = out; lock.unlock()
+        return out
+    }
+
+    /// Isı rampası (256×1, doğrusal değerler): siyah, koyu kırmızı, kırmızı turuncu, kehribar, krem.
+    /// `amber`: daha sarıya yatkın palet
+    func burnRamp(amber: Bool) -> CIImage {
+        let key = amber ? "burn.ramp.amber" : "burn.ramp.red"
+        lock.lock()
+        if let n = noise[key] { lock.unlock(); return n }
+        lock.unlock()
+        // (konum, sRGB benzeri renk); doğrusala 2,2 üssüyle çevrilir
+        let stops: [(Double, (Double, Double, Double))] = amber ? [
+            (0.00, (0, 0, 0)), (0.16, (0.26, 0.02, 0.00)), (0.34, (0.62, 0.07, 0.01)),
+            (0.52, (0.93, 0.26, 0.02)), (0.68, (1.00, 0.50, 0.07)), (0.84, (1.00, 0.76, 0.30)),
+            (0.94, (1.00, 0.90, 0.62)), (1.00, (1.00, 0.96, 0.86)),
+        ] : [
+            (0.00, (0, 0, 0)), (0.18, (0.30, 0.00, 0.00)), (0.40, (0.70, 0.03, 0.01)),
+            (0.58, (0.96, 0.16, 0.02)), (0.74, (1.00, 0.38, 0.05)), (0.87, (1.00, 0.64, 0.20)),
+            (0.95, (1.00, 0.86, 0.55)), (1.00, (1.00, 0.95, 0.82)),
+        ]
+        let n = 256
+        var px = [Float](repeating: 1, count: n * 4)
+        for i in 0..<n {
+            let t = Double(i) / Double(n - 1)
+            var j = 0
+            while j < stops.count - 2 && t > stops[j + 1].0 { j += 1 }
+            let (t0, c0) = stops[j], (t1, c1) = stops[j + 1]
+            let u = max(0, min(1, (t - t0) / max(1e-6, t1 - t0)))
+            let s = u * u * (3 - 2 * u)   // duraklar arasında yumuşak geçiş (rampada kırık olmasın)
+            let rgb = [c0.0 + (c1.0 - c0.0) * s, c0.1 + (c1.1 - c0.1) * s, c0.2 + (c1.2 - c0.2) * s]
+            for c in 0..<3 { px[i * 4 + c] = Float(pow(rgb[c], 2.2)) }
+        }
+        let data = px.withUnsafeBufferPointer { Data(buffer: $0) }
+        let out = CIImage(bitmapData: data, bytesPerRow: n * 16, size: CGSize(width: n, height: 1), format: .RGBAf, colorSpace: nil)
+        lock.lock(); noise[key] = out; lock.unlock()
+        return out
     }
 
     // MARK: Çizim
@@ -306,15 +337,16 @@ enum BrollTransitions {
 
     /// İki tuval boyutlu, opak kareden geçiş karesi. `p`: 0…1 ilerleme; `variant`: geçişin sırası (yön / desen);
     /// `frame`: kare sırası (glitch'in titremesi için)
+    /// `frames`: geçişin kare sayısı (biliniyorsa; 0 = bilinmiyor). Film yanığı ışığı uçlarda buna göre 2–3 karede getirir
     static func render(_ kind: BrollTransitionKind, a: CIImage, b: CIImage, p: Double, canvas: CGSize,
-                       variant: Int, frame: Int) -> CIImage {
+                       variant: Int, frame: Int, frames: Int = 0) -> CIImage {
         let rect = CGRect(origin: .zero, size: canvas)
         let p = max(0, min(1, p))
         let out: CIImage
         switch kind {
         case .cut: out = p < 0.5 ? a : b
         case .dissolve: out = dissolve(a, b, smooth(p))
-        case .burn: out = burn(a, b, p, canvas, variant)
+        case .burn: out = burn(a, b, p, canvas, variant, frame, frames: frames)
         case .seamless: out = seamless(a, b, p, canvas, variant)
         case .whip: out = push(a, b, p, canvas, variant: variant, whip: true)
         case .zoom: out = zoomThrough(a, b, p, canvas)
@@ -328,17 +360,6 @@ enum BrollTransitions {
 
     static func dissolve(_ a: CIImage, _ b: CIImage, _ t: Double) -> CIImage {
         b.applyingFilter("CIDissolveTransition", parameters: [kCIInputImageKey: a, kCIInputTargetImageKey: b, kCIInputTimeKey: t])
-    }
-
-    /// Gri maske: clamp(k·(t − f)) (kırmızı kanaldan; üç kanala yayılır)
-    private static func threshold(_ f: CIImage, t: Double, k: Double) -> CIImage {
-        f.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: -k, y: 0, z: 0, w: 0),
-            "inputGVector": CIVector(x: -k, y: 0, z: 0, w: 0),
-            "inputBVector": CIVector(x: -k, y: 0, z: 0, w: 0),
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-            "inputBiasVector": CIVector(x: k * t, y: k * t, z: k * t, w: 1),
-        ]).applyingFilter("CIColorClamp")
     }
 
     private static func tint(_ mask: CIImage, _ r: Double, _ g: Double, _ b: Double) -> CIImage {
@@ -366,61 +387,151 @@ enum BrollTransitions {
             "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1)])
     }
 
-    private static func multiply(_ a: CIImage, _ b: CIImage) -> CIImage {
-        a.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: b])
+    private static func matrix(_ i: CIImage, _ r: Double, _ g: Double, _ b: Double, bias: Double = 0) -> CIImage {
+        i.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: r, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: g, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: b, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 0)])
     }
 
-    private static func invert(_ m: CIImage) -> CIImage {
-        m.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: -1, y: 0, z: 0, w: 0),
-            "inputGVector": CIVector(x: 0, y: -1, z: 0, w: 0),
-            "inputBVector": CIVector(x: 0, y: 0, z: -1, w: 0),
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-            "inputBiasVector": CIVector(x: 1, y: 1, z: 1, w: 0),
-        ])
-    }
-
-    /// Yanma: düzensiz gürültü kenarı giden kareyi yer; önünde kavrulma, kenarda turuncu kor ve parıltı
-    static func easeInOutSine(_ x: Double) -> Double { 0.5 - 0.5 * cos(.pi * x) }
-
-    static func burn(_ a: CIImage, _ b: CIImage, _ p: Double, _ canvas: CGSize, _ variant: Int) -> CIImage {
+    /// Film yanığı: makaranın sonu ışıkta, odak çok dışında. Doygun kırmızı / turuncu ışık 1–3 karelik sıçramalarla
+    /// ve parlaklık titremesiyle yükselir, ortada kareyi neredeyse tamamen örter (çekirdek sarıdan kreme), görüntü
+    /// onun altında gelen kareye geçer, ışık yine sıçramalarla çekilir. Sert kenar yok: ışık resmi yemez, üstüne biner.
+    /// Işık alanı çeyrek çözünürlükte kurulur (düşük frekanslı gürültü + ışığın geldiği yön + kenarda dikey kırmızı
+    /// bantlar), ısı rampasından geçirilir, büyütülür. Her şey (variant, frame)'den belirlenir
+    static func burn(_ a: CIImage, _ b: CIImage, _ p: Double, _ canvas: CGSize, _ variant: Int, _ frame: Int,
+                     frames: Int = 0) -> CIImage {
         let rect = CGRect(origin: .zero, size: canvas)
-        let noise = BrollRenderer.shared.noiseField(canvas, seed: variant)
-        // Yanmanın başladığı köşe: geçişten geçişe değişir
-        let corners: [(CGPoint, CGPoint)] = [
-            (CGPoint(x: 0, y: 0), CGPoint(x: canvas.width, y: canvas.height)),
-            (CGPoint(x: canvas.width, y: 0), CGPoint(x: 0, y: canvas.height)),
-            (CGPoint(x: canvas.width / 2, y: canvas.height), CGPoint(x: canvas.width / 2, y: 0)),
-            (CGPoint(x: canvas.width, y: canvas.height), CGPoint(x: 0, y: 0)),
-        ]
-        let (g0, g1) = corners[abs(variant) % corners.count]
-        let grad = CIFilter(name: "CILinearGradient", parameters: [
-            "inputPoint0": CIVector(cgPoint: g0), "inputPoint1": CIVector(cgPoint: g1),
-            "inputColor0": CIColor(red: 0, green: 0, blue: 0, colorSpace: CGColorSpace(name: CGColorSpace.linearSRGB)!)!,
-            "inputColor1": CIColor(red: 1, green: 1, blue: 1, colorSpace: CGColorSpace(name: CGColorSpace.linearSRGB)!)!,
-        ])!.outputImage!.cropped(to: rect)
-        let field = add(tint(noise, 0.5, 0.5, 0.5), tint(grad, 0.5, 0.5, 0.5))
-        let t = 0.04 + 0.90 * (0.6 * p + 0.4 * easeInOutSine(p))
-        let hole = threshold(field, t: t, k: 34)
-        let ember = threshold(field, t: t + 0.032, k: 46)
-        let core = threshold(field, t: t + 0.009, k: 70)
-        let scorch = threshold(field, t: t + 0.17, k: 6.5)
-        let notHole = invert(hole)
-        let rim = multiply(ember, notHole)
-        let hot = multiply(core, notHole)
-        // Kavrulan kısım koyu kahveye döner
-        let brown = CIImage(color: CIColor(red: 0.06, green: 0.025, blue: 0.008)).cropped(to: rect)
-        let scorchMask = scorch.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: 0.88, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0.88, y: 0, z: 0, w: 0),
-            "inputBVector": CIVector(x: 0.88, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1)])
-        let scorched = brown.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: a, kCIInputMaskImageKey: scorchMask])
-        let base = b.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: scorched, kCIInputMaskImageKey: hole])
-        let fx = min(1, p / 0.06)   // ilk karede hiç kor olmasın
-        let rimColor = tint(rim, 2.2 * fx, 0.52 * fx, 0.05 * fx)
-        let coreColor = tint(hot, 1.9 * fx, 1.05 * fx, 0.30 * fx)
-        let glow = tint(rim, 1.0 * fx, 0.26 * fx, 0.02 * fx).clampedToExtent().applyingGaussianBlur(sigma: canvas.height / 90).cropped(to: rect)
-        return add(add(add(base, rimColor), coreColor), glow).cropped(to: rect)
+        // Zarf: ilk karede ve ~%96,5'ten sonra sıfır, ortada kısa bir düzlük
+        let env = min(smooth(p / 0.46), smooth((0.965 - p) / 0.42))
+        // Kenar kapısı: yanmış kare temiz resimle karıştırılır, ilk ve son geçiş karesi A / B'ye çok yakın kalır
+        // (kısa geçişte zarf uçta henüz sıfır değil; titreme, kapı titremesi ve gren tek karede sıçrardı).
+        // Kare sayısı biliniyorsa ışık her uçta 2–3 karede gelir / gider (k = 1: %2, k = 2: %46, k = 3: tam);
+        // bilinmiyorsa p'ye bağlı, uzun geçişin görünüşünü pek değiştirmeyen dar bir kapı
+        let gate: Double
+        if frames > 0 {
+            let n = Double(frames)
+            func edge(_ k: Double) -> Double { pow(smooth((k - 0.4) / 2.6), 2) }
+            gate = min(edge(p * n), edge((1 - p) * n))
+        } else {
+            gate = min(pow(smooth((p - 0.15) / 0.15), 1.5), pow(smooth((0.85 - p) / 0.15), 1.5))
+        }
+        if env <= 0.002 || gate <= 0.001 { return p < 0.5 ? a : b }
+        let v = abs(variant)
+        func rnd(_ salt: Int, _ k: Int) -> Double {
+            var r = BrollRandom(seed: UInt64(bitPattern: Int64(v &* 92_821 &+ k &* 68_917 &+ salt &* 1_000_003)))
+            return r.unit()
+        }
+        let f = max(0, frame)
+        // Kare grubu: çoğu iki kare sürer, bazıları tek kare (durum o grup boyunca aynı kalır)
+        let pair = f / 2
+        let single = rnd(1, pair) < 0.35
+        let gKey = single ? f : pair, gSalt = single ? 10 : 20
+        let inGroup = single ? 0 : f - pair * 2
+        func gr(_ n: Int) -> Double { rnd(gSalt + n * 100, gKey) }
+
+        // Örtü: zarfın üstünde sıçramalar ve kare kare titreme
+        let burst = 0.5 + 0.6 * gr(1)
+        let flick = 0.88 + 0.24 * rnd(3, f)
+        let cover = min(1.2, pow(env, 0.8) * burst * flick + 0.25 * pow(env, 3))
+        // Doruğa yakın özel kareler: tam boyama, karanlık (siyah + bantlar), aşırı pozlanmış krem
+        let peak = env * env
+        let r2 = gr(2)
+        let wash = env > 0.55 && r2 < 0.30 * peak
+        let dark = env > 0.7 && !wash && r2 > 1 - 0.13 * peak
+        let blown = env > 0.8 && !wash && !dark && gr(3) < 0.12 * peak * peak
+
+        // Çeyrek çözünürlükte ısı alanı
+        let qs = CGSize(width: (canvas.width / 4).rounded(), height: (canvas.height / 4).rounded())
+        let qr = CGRect(origin: .zero, size: qs)
+        let renderer = BrollRenderer.shared
+        let texture = renderer.burnTexture()
+        // Dokunun bir parçası: grup başına başka yer ve açı, grup içinde hafif kayma
+        let ang = 2 * Double.pi * gr(4)
+        let k = max(qs.width, qs.height) / 230
+        let drift = Double(inGroup) * 6
+        let cx = 150 + 212 * gr(5) + drift * cos(2 * Double.pi * gr(7))
+        let cy = 150 + 212 * gr(6) + drift * sin(2 * Double.pi * gr(7))
+        let n = texture.clampedToExtent()
+            .transformed(by: CGAffineTransform(translationX: -cx, y: -cy)
+                .concatenating(CGAffineTransform(rotationAngle: ang))
+                .concatenating(CGAffineTransform(scaleX: k, y: k))
+                .concatenating(CGAffineTransform(translationX: qs.width / 2, y: qs.height / 2)))
+            .cropped(to: qr)
+        // Işığın geldiği yer: geçişten geçişe değişir, grup grup biraz oynar
+        let sources: [(Double, Double)] = [(-0.12, 0.45), (1.12, 0.6), (0.85, -0.15), (0.2, 1.15)]
+        let src = sources[v % sources.count]
+        let sx = (src.0 + 0.22 * (gr(8) - 0.5)) * qs.width, sy = (src.1 + 0.22 * (gr(9) - 0.5)) * qs.height
+        let diag = hypot(qs.width, qs.height)
+        let lin = CGColorSpace(name: CGColorSpace.linearSRGB)!
+        let dir = CIFilter(name: "CIRadialGradient", parameters: [
+            "inputCenter": CIVector(x: sx, y: sy), "inputRadius0": 0, "inputRadius1": diag * (0.5 + 0.75 * min(1, cover)),
+            "inputColor0": CIColor(red: 1, green: 1, blue: 1, colorSpace: lin)!,
+            "inputColor1": CIColor(red: 0, green: 0, blue: 0, colorSpace: lin)!,
+        ])!.outputImage!.cropped(to: qr)
+        let cv = min(1.05, cover)
+        // Yönden gelen ışık gürültüyle biçimlenir (yumuşak lekeler), üstüne alanın kendi gürültüsü
+        let reach = 0.15 + 0.5 * cv.squareRoot()
+        let shaped = matrix(n, 0.9 * reach, 0.9 * reach, 0.9 * reach, bias: 0.55 * reach)
+            .applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: dir])
+        var heat = add(shaped, matrix(n, 0.28 * cv, 0.28 * cv, 0.28 * cv))
+        // Durumlar: tam boyamada alan koyu kırmızıdan kehribara düz bir renge yaklaşır, aşırı pozlamada çekirdek
+        // kreme çıkar, karanlıkta yalnız bantlar kalır. Ortada taban: kare hiç tamamen açılmasın
+        let keep = wash ? 0.35 : (blown ? 0.5 : (dark ? 0.12 : 1.0))
+        let lift = wash ? 0.22 + 0.32 * gr(20) : (blown ? 0.5 : (dark ? 0 : 0.12 * pow(env, 4) - 0.03))
+        heat = matrix(heat, keep, keep, keep, bias: lift).cropped(to: qr).clampedToExtent().applyingGaussianBlur(sigma: 4).cropped(to: qr)
+        let amber = (v / 2) % 2 == 1
+        var light = heat.applyingFilter("CIColorMap", parameters: ["inputGradientImage": renderer.burnRamp(amber: amber)])
+        // Örtü maskesi: ısı yükseldikçe resim kaybolur, yalnız ışık kalır
+        let ob = -0.2 + 0.5 * pow(env, 4)
+        let occ = matrix(heat, 2.0, 2.0, 2.0, bias: ob).applyingFilter("CIColorClamp")
+        // Kenarlara yakın yumuşak dikey kırmızı bantlar (ışığın üstüne eklenir, hep kırmızı kalır)
+        let bars = dark ? 2 : (env > 0.5 && gr(10) < 0.6 * env ? 1 + (gr(11) < 0.3 ? 1 : 0) : 0)
+        for i in 0..<bars {
+            let left = (gr(12 + i) < 0.5) != (i == 1)
+            let x = (left ? 0.03 + 0.17 * gr(14 + i) : 0.80 + 0.17 * gr(14 + i)) * qs.width
+            let w = qs.width * (0.02 + 0.03 * gr(16 + i))
+            let amt = ((dark ? 0.7 : 0.35) + 0.3 * gr(18 + i)) * min(1, cover)
+            let bar = CIFilter(name: "CIRadialGradient", parameters: [
+                "inputCenter": CIVector(x: 0, y: 0), "inputRadius0": 0, "inputRadius1": w,
+                "inputColor0": CIColor(red: 0.85 * amt, green: 0.035 * amt, blue: 0.004 * amt, colorSpace: lin)!,
+                "inputColor1": CIColor(red: 0, green: 0, blue: 0, colorSpace: lin)!,
+            ])!.outputImage!
+                .transformed(by: CGAffineTransform(scaleX: 1, y: qs.height * 0.8 / w)
+                    .concatenating(CGAffineTransform(translationX: x, y: qs.height / 2)))
+                .cropped(to: qr)
+            light = add(light, bar).cropped(to: qr)
+        }
+        let up = CGAffineTransform(scaleX: canvas.width / qs.width, y: canvas.height / qs.height)
+        let lightF = light.samplingLinear().clampedToExtent().transformed(by: up).cropped(to: rect)
+        let occF = occ.samplingLinear().clampedToExtent().transformed(by: up).cropped(to: rect)
+
+        // Resim: ortada görüntü değişir (ışığın altında), kapı titremesi, pozlama artışı ve sıcak renk
+        let mix = smooth((p - 0.43) / 0.14)
+        let pic = mix <= 0 ? a : (mix >= 1 ? b : dissolve(a, b, mix))
+        let wx = (rnd(5, f) - 0.5) * 0.006 * canvas.width * env, wy = (rnd(6, f) - 0.5) * 0.008 * canvas.height * env
+        let woven = pic.clampedToExtent().transformed(by: CGAffineTransform(translationX: wx, y: wy)).cropped(to: rect)
+        let c = min(1, cover)
+        let ev = dark ? 0 : 1.2 * c * (0.75 + 0.5 * rnd(7, f))
+        let dim = dark ? 0.025 : 1
+        let lifted = matrix(woven.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: ev]),
+                            dim, dim * (1 - 0.4 * c), dim * (1 - 0.6 * c))
+        var out = lightF.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: add(lifted, lightF), kCIInputMaskImageKey: occF])
+        // İnce gren (kareden kareye değişir): çarpımsal, karanlıkta parlak benek bırakmasın
+        let gx = 1500 * rnd(8, f), gy = 1500 * rnd(9, f)
+        let ga = 0.10 * env
+        let grain = CIFilter.randomGenerator().outputImage!
+            .transformed(by: CGAffineTransform(translationX: -gx, y: -gy))
+            .cropped(to: rect).settingAlphaOne(in: rect)   // üretecin alfası da rastgele: bölünüp parlak benek olmasın
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: ga, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: ga, y: 0, z: 0, w: 0),
+                "inputBVector": CIVector(x: ga, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                "inputBiasVector": CIVector(x: 1 - ga / 2, y: 1 - ga / 2, z: 1 - ga / 2, w: 1)])
+            .cropped(to: rect)
+        out = grain.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: out])
+        if gate < 0.999 { out = dissolve(pic, out.cropped(to: rect), gate) }
+        return out.cropped(to: rect)
     }
 
     /// Kesintisiz: tek bir kamera hareketi. A hızlanarak uzaklaşır ve biraz büyür, B hareketin içinde gelir,

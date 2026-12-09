@@ -204,6 +204,10 @@ final class MediaTaskBag: @unchecked Sendable {
     @Published private(set) var broll: BrollSettings?
     /// B-roll: parçaların geçiş bindirmeli yerleşimi (her değişiklikte yeniden hesaplanır)
     private(set) var spans: [BrollSpan] = []
+    /// B-roll: ana izin üstündeki görüntü ve altındaki ses katmanları (BrollTracks.swift). Sıradan projede hep boş
+    @Published private(set) var tracks: [BrollTrack] = []
+    /// B-roll: ses düzeyleri ve geçiş sesleri
+    @Published private(set) var mixer = BrollMixer()
 
     /// Yüklenmiş kaynaklar (asıl dosya ve sonradan eklenenler)
     private(set) var sources: [URL: MediaSource]
@@ -213,9 +217,18 @@ final class MediaTaskBag: @unchecked Sendable {
     struct Snapshot: Equatable {
         var segments: [MediaSegment]
         var broll: BrollSettings?
+        var tracks: [BrollTrack] = []
+        var mixer = BrollMixer()
     }
     private var undoStack: [Snapshot] = []
     private var redoStack: [Snapshot] = []
+    /// Art arda değişiklik dizisi (bkz. `coalescing`)
+    private var activeCoalesceKey: String?
+    private var lastCoalesceKey: String?
+    /// Süren dizinin başında yığına konan adımın sırası (dizi bitince bir şey değiştirmemişse silinir)
+    private var coalesceEntry: Int?
+    /// Deneme düzeneği: geri alma yığınının derinliği
+    var undoDepth: Int { undoStack.count }
 
     // Görseller için önbellekler (MediaEditVisuals.swift)
     var thumbGenerators: [String: AVAssetImageGenerator] = [:]
@@ -476,14 +489,17 @@ final class MediaTaskBag: @unchecked Sendable {
         return seg.id
     }
 
-    private var snapshot: Snapshot { Snapshot(segments: segments, broll: broll) }
+    private var snapshot: Snapshot { Snapshot(segments: segments, broll: broll, tracks: tracks, mixer: mixer) }
 
     private func restore(_ s: Snapshot) {
         segments = s.segments
         broll = s.broll
+        if tracks != s.tracks { tracks = s.tracks }
+        if mixer != s.mixer { mixer = s.mixer }
     }
 
     func undo() {
+        finishCoalescing()
         guard let prev = undoStack.popLast() else { return }
         redoStack.append(snapshot)
         restore(prev)
@@ -491,10 +507,36 @@ final class MediaTaskBag: @unchecked Sendable {
     }
 
     func redo() {
+        finishCoalescing()
         guard let next = redoStack.popLast() else { return }
         undoStack.append(snapshot)
         restore(next)
         changed()
+    }
+
+    // MARK: Art arda küçük değişiklikler tek adım
+    //
+    // Denetçideki yazı ve kaydırıcılar her değişiklikte işlem çağırır. Aynı anahtarla art arda gelen işlemler tek
+    // geri alma adımı olur: ilk işlem önceki hâli yığına koyar, sonrakiler yalnız şimdiki hâli değiştirir.
+    // Başka bir işlem, geri al / yinele ya da `endCoalescing()` diziyi bitirir.
+
+    /// `body` içindeki işlemler `key` dizisine katılır
+    func coalescing(_ key: String, _ body: () -> Void) {
+        let prev = activeCoalesceKey
+        activeCoalesceKey = key
+        body()
+        activeCoalesceKey = prev
+    }
+
+    /// Diziyi bitir (seçim değişince, denetçi kapanınca)
+    func endCoalescing() { finishCoalescing() }
+
+    /// Diziyi bitirir; dizi başladığı hâle döndüyse (kaydırıcı götürülüp geri getirildi) boş adımı siler
+    private func finishCoalescing() {
+        defer { lastCoalesceKey = nil; coalesceEntry = nil }
+        guard let i = coalesceEntry, i == undoStack.count - 1, undoStack[i] == snapshot else { return }
+        undoStack.removeLast()
+        canUndo = !undoStack.isEmpty
     }
 
     private func commit(_ new: [MediaSegment]) {
@@ -503,10 +545,24 @@ final class MediaTaskBag: @unchecked Sendable {
 
     /// Tek geri alma adımı: parça listesi ve proje ayarları birlikte
     func commit(_ new: [MediaSegment], broll newBroll: BrollSettings?) {
+        commit(new, broll: newBroll, tracks: tracks, mixer: mixer)
+    }
+
+    /// Tek geri alma adımı: parçalar, proje ayarları, katmanlar ve ses düzeyleri birlikte. Boş katmanlar atılır.
+    func commit(_ new: [MediaSegment], broll newBroll: BrollSettings?, tracks newTracks: [BrollTrack], mixer newMixer: BrollMixer) {
         guard !new.isEmpty else { return }
-        let next = Snapshot(segments: new, broll: newBroll)
+        let next = Snapshot(segments: new, broll: newBroll, tracks: newBroll == nil ? [] : newTracks.filter { !$0.items.isEmpty },
+                            mixer: newMixer)
         guard next != snapshot else { return }
-        undoStack.append(snapshot)
+        // Aynı dizinin devamı: önceki hâl zaten yığında
+        let joins = activeCoalesceKey != nil && activeCoalesceKey == lastCoalesceKey && !undoStack.isEmpty
+        if !joins {
+            // Önceki dizi (varsa) burada biter
+            if lastCoalesceKey != nil { finishCoalescing() }
+            undoStack.append(snapshot)
+            coalesceEntry = activeCoalesceKey != nil ? undoStack.count - 1 : nil
+        }
+        lastCoalesceKey = activeCoalesceKey
         redoStack.removeAll()
         restore(next)
         changed()
@@ -534,6 +590,8 @@ final class MediaTaskBag: @unchecked Sendable {
         let hasAudio: Bool
         /// B-roll: geçişlerde ses yumuşak geçişleri
         var audioMix: AVAudioMix? = nil
+        /// B-roll: audioMix'in her girdisi için planlanan ses düzeyi listesi (aynı sırada; denetim ve denemeler için)
+        var volumeRamps: [[BrollVolumeRamp]] = []
     }
 
     /// Zaman çizelgesini tek görüntü + tek ses izli bir kompozisyona çevirir. Görüntüsüz parçalar görüntü

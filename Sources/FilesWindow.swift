@@ -407,6 +407,13 @@ final class SearchToken: @unchecked Sendable {
     @Published var pathEdit = 0
     /// Sekmelerin pencere içindeki yerleri (orta tıkla kapatmak için)
     var tabFrames: [UUID: CGRect] = [:]
+    /// Yol çubuklarındaki klasör adlarının yerleri (çubuk başına; orta tıkla yeni sekmede açmak için)
+    var crumbFrames: [UUID: [FilesCrumbFrame]] = [:]
+
+    /// Pencere içindeki noktada (üstten, "files" koordinatı) yol çubuğunun hangi klasörü var
+    func crumbURL(at p: CGPoint) -> URL? {
+        crumbFrames.values.lazy.flatMap { $0 }.first { $0.frame.contains(p) }?.url
+    }
 
     init(urls: [URL], selected: Int) {
         let t = urls.map { FilesTab(url: $0) }
@@ -580,6 +587,9 @@ private final class FilesNSWindow: NSWindow {
 
     func openTab(_ url: URL) { model.addTab(url) }
 
+    /// Orta tık / ⌘ tık (yol çubuğu): klasör şimdiki sekmenin hemen yanında, arkada açılır
+    func openInBackgroundTab(_ url: URL) { model.addTab(url, select: false) }
+
     /// Kenar çubuğundaki etiket: o etiketi taşıyan bütün dosyalar
     func showNetwork(newTab: Bool = false) {
         if newTab || NSEvent.modifierFlags.contains(.command) {
@@ -616,13 +626,20 @@ private final class FilesNSWindow: NSWindow {
         for f in files { NSWorkspace.shared.open(f.url) }
     }
 
+    /// Orta tık: sekmede kapatır, yol çubuğundaki klasör adında o klasörü arkada yeni sekmede açar
     func middleClick(_ e: NSEvent) -> Bool {
         guard let host = window?.contentView else { return false }
         let p = host.convert(e.locationInWindow, from: nil)
-        let y = host.isFlipped ? p.y : host.bounds.height - p.y
-        guard let id = model.tabFrames.first(where: { $0.value.contains(CGPoint(x: p.x, y: y)) })?.key else { return false }
-        close(tabID: id)
-        return true
+        let pt = CGPoint(x: p.x, y: host.isFlipped ? p.y : host.bounds.height - p.y)
+        if let id = model.tabFrames.first(where: { $0.value.contains(pt) })?.key {
+            close(tabID: id)
+            return true
+        }
+        if let url = model.crumbURL(at: pt) {
+            openInBackgroundTab(url)
+            return true
+        }
+        return false
     }
 
     func close(tabID: UUID) {
@@ -1605,8 +1622,32 @@ private struct WindowsCommandBar: View {
     }
 }
 
+/// Yol çubuğundaki bir klasör adının pencere içindeki yeri ("files" koordinatı, üstten)
+struct FilesCrumbFrame: Equatable {
+    let url: URL
+    let frame: CGRect
+}
+
+private struct CrumbFramesKey: PreferenceKey {
+    static var defaultValue: [FilesCrumbFrame] = []
+    static func reduce(value: inout [FilesCrumbFrame], nextValue: () -> [FilesCrumbFrame]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+/// Yol çubuğunda bir klasör adına sol tık: ⌘ ile arkada yeni sekme, son ad yazılabilir adres, diğerleri oraya git
+enum FilesCrumbClick: Equatable {
+    case navigate, edit, backgroundTab
+
+    static func action(last: Bool, flags: NSEvent.ModifierFlags) -> FilesCrumbClick {
+        if flags.contains(.command) { return .backgroundTab }
+        return last ? .edit : .navigate
+    }
+}
+
 /// Yol çubuğu: Disk › Kullanıcılar › ahmet › Belgeler; parçaya tıklayınca oraya gider
 /// Boş yere ya da son parçaya tıklayınca (veya ⌘L) Windows'taki gibi yazılabilir adrese döner; sağ tıkta Yolu kopyala.
+/// Bir ada orta tuşla ya da ⌘ ile tıklayınca o klasör şimdiki sekmenin yanında, arkada yeni sekmede açılır.
 private struct FilesPathBar: View {
     @ObservedObject var tab: FilesTab
     let controller: FilesWindowController
@@ -1616,6 +1657,8 @@ private struct FilesPathBar: View {
     @State private var editing = false
     @State private var text = ""
     @FocusState private var focused: Bool
+    /// Bu çubuğun klasör adı yerleri model.crumbFrames'te bu anahtarla
+    @State private var barID = UUID()
 
     init(tab: FilesTab, controller: FilesWindowController, maxParts: Int = 4) {
         self.tab = tab
@@ -1629,6 +1672,8 @@ private struct FilesPathBar: View {
             if editing { editor } else { crumbs }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onPreferenceChange(CrumbFramesKey.self) { model.crumbFrames[barID] = $0 }
+        .onDisappear { model.crumbFrames[barID] = nil }
         .onChange(of: model.pathEdit) { _ in beginEdit() }
         .onChange(of: tab.url) { _ in editing = false }
         .onChange(of: tab.tag) { _ in editing = false }
@@ -1731,7 +1776,13 @@ private struct FilesPathBar: View {
             }
             ForEach(Array(shown.enumerated()), id: \.element.url) { i, part in
                 let last = i == shown.count - 1
-                Button { if last { beginEdit() } else { controller.navigate(part.url) } } label: {
+                Button {
+                    switch FilesCrumbClick.action(last: last, flags: NSEvent.modifierFlags) {
+                    case .backgroundTab: controller.openInBackgroundTab(part.url)
+                    case .edit: beginEdit()
+                    case .navigate: controller.navigate(part.url)
+                    }
+                } label: {
                     HStack(spacing: 4) {
                         if i == 0 && hidden.isEmpty {
                             Image(nsImage: FileIcons.shared.icon(part.url)).resizable().frame(width: 14, height: 14)
@@ -1747,6 +1798,11 @@ private struct FilesPathBar: View {
                 }
                 .buttonStyle(ToolButtonStyle())
                 .foregroundStyle(p.fg.opacity(last ? 1 : (p.theme == .windows ? 0.85 : 0.6)))
+                // Orta tık için yeri (Files.swift'teki orta tuş izleyicisi → middleClick)
+                .background(GeometryReader { g in
+                    Color.clear.preference(key: CrumbFramesKey.self,
+                                           value: [FilesCrumbFrame(url: part.url, frame: g.frame(in: .named("files")))])
+                })
                 .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
                     let dest = part.url
                     loadFileURLs(providers) { urls in controller.drop(urls, into: dest) }
