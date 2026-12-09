@@ -17,9 +17,22 @@ struct FilesBrollBar: View {
     @ObservedObject var state: FilesMediaEditorState
     @ObservedObject var project: MediaEditProject
     let editor: FilesMediaEditorController
+    @ObservedObject private var prefs = FilesMediaEditorPrefs.shared
     @Environment(\.filesPalette) private var p
 
     static let height: CGFloat = 40
+
+    /// "Ses" çipinin menüsü: dosyadan, ya da paketteki efekt seslerinden biri (gruplar alt menü) oynatma başına
+    static func soundChipItems(_ editor: FilesMediaEditorController) -> [FilesBrollMenu.Item] {
+        var items: [FilesBrollMenu.Item] = [.init(L("Dosyadan…"), "folder", false) { editor.addLayerFiles(.audio) }]
+        let groups: [FilesBrollMenu.Item] = BrollSFXGroup.allCases.compactMap { g in
+            let kinds = BrollSFX.offered(in: g).filter { BrollSFX.bundledURL($0) != nil }
+            guard !kinds.isEmpty else { return nil }
+            return .init(g.title, sub: kinds.map { k in .init(k.title, nil, false) { editor.addSoundEffect(k) } })
+        }
+        if !groups.isEmpty { items.append(.init(L("Efekt sesleri"), sub: groups)) }
+        return items
+    }
 
     private var settings: BrollSettings { project.broll ?? BrollSettings() }
 
@@ -50,12 +63,16 @@ struct FilesBrollBar: View {
                  help: L("Oynatma başına görsel ya da video katmanı ekle. Dosyayı ana izin üstüne sürükleyerek de eklersin")) {
                 editor.addLayerFiles(.video)
             }
-            chip("waveform.badge.plus", compact ? nil : L("Ses"),
-                 help: L("Oynatma başına ses katmanı ekle. Dosyayı ana izin altına sürükleyerek de eklersin")) {
-                editor.addLayerFiles(.audio)
+            menuChip("waveform.badge.plus", compact ? nil : L("Ses"),
+                     help: L("Oynatma başına ses katmanı ekle. Dosyayı ana izin altına sürükleyerek de eklersin")) {
+                Self.soundChipItems(editor)
             }
             chip("textformat", compact ? nil : L("Yazı"), help: L("Hazır yazı tasarımlarından birini oynatma başına ekle")) {
                 editor.showTitleGallery()
+            }
+            chip("wand.and.stars", compact ? nil : L("Efektler"), on: prefs.effectsOpen,
+                 help: prefs.effectsOpen ? L("Efekt kitaplığını kapat") : L("Efekt kitaplığını aç")) {
+                prefs.effectsOpen.toggle()
             }
             Spacer(minLength: 8)
             clipControls(compact: compact)
@@ -163,7 +180,7 @@ struct FilesBrollBar: View {
     }
 
     /// Menü açan çip: menü tıklanınca kurulur (o anki duruma göre)
-    private func menuChip(_ symbol: String, _ title: String, on: Bool = false, help: String,
+    private func menuChip(_ symbol: String, _ title: String?, on: Bool = false, help: String,
                           _ items: @escaping () -> [FilesBrollMenu.Item]) -> some View {
         Button { FilesBrollMenu.pop(items()) } label: {
             HStack(spacing: 0) {
@@ -199,8 +216,8 @@ struct FilesBrollBar: View {
         .contentShape(Rectangle())
     }
 
-    private func chip(_ symbol: String, _ title: String?, help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { chipLabel(symbol, title) }
+    private func chip(_ symbol: String, _ title: String?, on: Bool = false, help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { chipLabel(symbol, title, on: on) }
             .buttonStyle(.plain)
             .help(help)
             .accessibilityLabel(title ?? help)
@@ -215,9 +232,12 @@ struct FilesBrollBar: View {
         var checked = false
         var action: (() -> Void)?
         var isSeparator = false
+        /// Alt menü
+        var sub: [Item]?
         init(_ title: String, _ symbol: String?, _ checked: Bool, _ action: @escaping () -> Void) {
             self.title = title; self.symbol = symbol; self.checked = checked; self.action = action
         }
+        init(_ title: String, symbol: String? = nil, sub: [Item]) { self.title = title; self.symbol = symbol; self.sub = sub }
         private init() { isSeparator = true }
         static var separator: Item { Item() }
     }
@@ -229,21 +249,8 @@ struct FilesBrollBar: View {
     }
 
     static func pop(_ items: [Item]) {
-        let menu = NSMenu()
-        var targets: [Target] = []
-        for it in items {
-            if it.isSeparator { menu.addItem(.separator()); continue }
-            let t = Target(it.action ?? {})
-            targets.append(t)
-            let mi = NSMenuItem(title: it.title, action: #selector(Target.run(_:)), keyEquivalent: "")
-            mi.target = t
-            mi.state = it.checked ? .on : .off
-            if let s = it.symbol { mi.image = NSImage(systemSymbolName: s, accessibilityDescription: nil) }
-            menu.addItem(mi)
-        }
-        withExtendedLifetime(targets) {
-            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-        }
+        let menu = make(items)
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
     /// Sağ tık menüsü (gösterilmeden kurulur; hedefler öğelerde tutulur). Eylemi olmayan öğe soluk
@@ -252,6 +259,14 @@ struct FilesBrollBar: View {
         menu.autoenablesItems = false
         for it in items {
             if it.isSeparator { menu.addItem(.separator()); continue }
+            if let sub = it.sub {
+                let mi = NSMenuItem(title: it.title, action: nil, keyEquivalent: "")
+                if let s = it.symbol { mi.image = NSImage(systemSymbolName: s, accessibilityDescription: nil) }
+                mi.submenu = make(sub)
+                mi.submenu?.title = it.title
+                menu.addItem(mi)
+                continue
+            }
             let t = Target(it.action ?? {})
             let mi = NSMenuItem(title: it.title, action: #selector(Target.run(_:)), keyEquivalent: "")
             mi.target = t
@@ -325,11 +340,11 @@ struct FilesBrollTransitionPanel: View {
 
     // MARK: Geçiş sesi
 
-    /// "Otomatik (Vuş)" / "Yok" / sesin adı
-    static func soundTitle(_ s: BrollSFXChoice, kind: BrollTransitionKind) -> String {
+    /// "Otomatik (Vuş)" / "Yok" / sesin adı. `auto`: otomatikte gerçekten çalacak ses (`autoSFXKind(after:)`)
+    static func soundTitle(_ s: BrollSFXChoice, auto: BrollSFXKind?) -> String {
         switch s {
         case .auto:
-            if let k = BrollSFX.kind(for: kind) { return L("Otomatik") + " (" + k.title + ")" }
+            if let k = auto { return L("Otomatik") + " (" + k.title + ")" }
             return L("Otomatik")
         case .none: return L("Yok")
         case .kind(let k): return k.title
@@ -344,14 +359,43 @@ struct FilesBrollTransitionPanel: View {
                 soundButton(L("Otomatik"), .auto, t.sound)
                 soundButton(L("Yok"), .none, t.sound)
                 Divider()
-                ForEach(BrollSFXKind.allCases) { k in soundButton(k.title, .kind(k), t.sound) }
+                ForEach(BrollSFXGroup.allCases) { g in
+                    let kinds = BrollSFX.offered(in: g)
+                    if !kinds.isEmpty {
+                        Menu {
+                            ForEach(kinds) { k in soundButton(k.title, .kind(k), t.sound) }
+                        } label: {
+                            if case .kind(let cur) = t.sound, kinds.contains(cur) { Label(g.title, systemImage: "checkmark") } else { Text(g.title) }
+                        }
+                    }
+                }
             } label: {
-                Text(Self.soundTitle(t.sound, kind: t.kind)).font(.system(size: 11.5))
+                Text(Self.soundTitle(t.sound, auto: project.autoSFXKind(after: segmentID))).font(.system(size: 11.5))
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
         }
         .help(L("Geçişte çalan ses. Otomatik: geçişin türüne uyan ses"))
+    }
+
+    /// Menünün ağacı (görünümle aynı sıra; deneme düzeneği yazdırır): Otomatik, Yok, sonra her grup alt menü
+    struct SoundNode: Equatable {
+        let title: String
+        var choice: BrollSFXChoice?
+        var checked = false
+        var children: [SoundNode] = []
+    }
+
+    static func soundMenuTree(current: BrollSFXChoice) -> [SoundNode] {
+        var out = [SoundNode(title: L("Otomatik"), choice: .auto, checked: current == .auto),
+                   SoundNode(title: L("Yok"), choice: BrollSFXChoice.none, checked: current == .none)]
+        for g in BrollSFXGroup.allCases {
+            let kinds = BrollSFX.offered(in: g)
+            guard !kinds.isEmpty else { continue }
+            let children = kinds.map { SoundNode(title: $0.title, choice: .kind($0), checked: current == .kind($0)) }
+            out.append(SoundNode(title: g.title, checked: children.contains { $0.checked }, children: children))
+        }
+        return out
     }
 
     private func soundButton(_ title: String, _ s: BrollSFXChoice, _ cur: BrollSFXChoice) -> some View {

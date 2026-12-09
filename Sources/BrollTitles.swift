@@ -43,6 +43,10 @@ struct BrollTitle: Equatable {
     var center: CGPoint
     var uppercase: Bool
     var tracking: Double
+    /// Üçüncü renk (kit tasarımlarında zemin / kutu); klasik tasarımlar kullanmaz
+    var tone: BrollRGBA = BrollRGBA(r: 0.08, g: 0.08, b: 0.10)
+    /// Logo / görsel (kit tasarımlarının görsel katmanı); yoksa tasarım yer tutucu işaret çizer ya da yuvayı atlar
+    var logo: URL? = nil
 
     /// `i`. alanın metni (eksikse boş)
     func text(_ i: Int) -> String { texts.indices.contains(i) ? texts[i] : "" }
@@ -59,6 +63,8 @@ struct BrollTitle: Equatable {
             let all = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             if !all.isEmpty { t.texts[0] = p.limited(all.joined(separator: " "), field: 0) }
         }
+        // Seçilmiş görsel, görsel kullanan tasarıma geçerken kalır
+        if p.usesImage { t.logo = logo }
         return t
     }
 }
@@ -67,11 +73,12 @@ extension BrollTitle: Hashable {
     func hash(into h: inout Hasher) {
         h.combine(preset); h.combine(texts); h.combine(font); h.combine(size)
         h.combine(color); h.combine(accent); h.combine(center.x); h.combine(center.y)
-        h.combine(uppercase); h.combine(tracking)
+        h.combine(uppercase); h.combine(tracking); h.combine(tone); h.combine(logo)
     }
 }
 
-enum BrollTitlePreset: String, CaseIterable, Identifiable, Equatable {
+/// 4.8.0'ın elle yazılmış 14 tasarımı (BrollTitleRender.swift'te çizilir). Katalogda `BrollTitlePreset` olarak durur
+enum BrollTitleClassic: String, CaseIterable, Identifiable, Equatable {
     case bigTitle, stack, lowerThird, typewriter, wordByWord, elegant, frame
     case neon, glitch, sticker, quote, place, ticker, highlight
 
@@ -93,6 +100,26 @@ enum BrollTitlePreset: String, CaseIterable, Identifiable, Equatable {
         case .place: return L("Yer ve tarih")
         case .ticker: return L("Kayan yazı")
         case .highlight: return L("Fosforlu")
+        }
+    }
+
+    /// İki dilde ad (arama: uygulama hangi dilde olursa olsun ikisi de bulunur)
+    var names: BrollWords {
+        switch self {
+        case .bigTitle: return BrollWords("Büyük başlık", "Big title")
+        case .stack: return BrollWords("Yığın", "Stack")
+        case .lowerThird: return BrollWords("Alt bant", "Lower third")
+        case .typewriter: return BrollWords("Daktilo", "Typewriter")
+        case .wordByWord: return BrollWords("Kelime kelime", "Word by word")
+        case .elegant: return BrollWords("Zarif", "Elegant")
+        case .frame: return BrollWords("Çerçeve", "Frame")
+        case .neon: return BrollWords("Neon", "Neon")
+        case .glitch: return BrollWords("Parazit", "Glitch")
+        case .sticker: return BrollWords("Çıkartma", "Sticker")
+        case .quote: return BrollWords("Alıntı", "Quote")
+        case .place: return BrollWords("Yer ve tarih", "Place and date")
+        case .ticker: return BrollWords("Kayan yazı", "Ticker")
+        case .highlight: return BrollWords("Fosforlu", "Highlight")
         }
     }
 
@@ -160,7 +187,7 @@ enum BrollTitlePreset: String, CaseIterable, Identifiable, Equatable {
     var fullWidth: Bool { self == .stack || self == .ticker }
 
     /// Tek alanlı ve uzun metne uygun: başka tasarımdan gelince alanlar birleşir
-    fileprivate var joinsFields: Bool {
+    var joinsFields: Bool {
         switch self {
         case .typewriter, .wordByWord, .neon, .highlight: return true
         default: return false
@@ -257,8 +284,193 @@ enum BrollTitlePreset: String, CaseIterable, Identifiable, Equatable {
         }
     }
 
+    var category: BrollTitleCategory {
+        switch self {
+        case .lowerThird, .place, .ticker: return .lowerThird
+        default: return .typography
+        }
+    }
+
     func make() -> BrollTitle {
-        BrollTitle(preset: self, texts: samples, font: "", size: 1, color: defaultColor, accent: defaultAccent,
+        BrollTitle(preset: BrollTitlePreset(self), texts: samples, font: "", size: 1, color: defaultColor, accent: defaultAccent,
                    center: defaultCenter, uppercase: defaultUppercase, tracking: 1)
+    }
+}
+
+// MARK: - Katalog: klasikler + kit tasarımları
+
+/// Galerinin sekmeleri
+enum BrollTitleCategory: String, CaseIterable, Identifiable {
+    case typography, lowerThird, logo
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .typography: return L("Tipografi")
+        case .lowerThird: return L("Alt bant")
+        case .logo: return L("Logo")
+        }
+    }
+
+    /// İki dilde ad (arama)
+    var names: BrollWords {
+        switch self {
+        case .typography: return BrollWords("Tipografi yazı", "Typography text")
+        case .lowerThird: return BrollWords("Alt bant", "Lower third")
+        case .logo: return BrollWords("Logo", "Logo")
+        }
+    }
+}
+
+/// Bir başlık tasarımı: 4.8.0'ın 14 klasiğinden biri ya da kitle (BrollTitleKit.swift) veri olarak yazılmış bir tasarım.
+/// Kimliği metindir; klasiklerin kimliği eski enum adlarıdır (`bigTitle` …), kit tasarımlarınınki `BrollTitleDesign.id`
+struct BrollTitlePreset: Hashable, Identifiable {
+    let id: String
+
+    init(_ c: BrollTitleClassic) { id = c.rawValue }
+    init(id: String) { self.id = id }
+
+    var rawValue: String { id }
+    var classic: BrollTitleClassic? { BrollTitleClassic(rawValue: id) }
+    /// Kit tasarımı (klasikse nil)
+    var design: BrollTitleDesign? { classic == nil ? BrollTitleCatalog.design(id) : nil }
+
+    static let bigTitle = BrollTitlePreset(.bigTitle)
+    static let stack = BrollTitlePreset(.stack)
+    static let lowerThird = BrollTitlePreset(.lowerThird)
+    static let typewriter = BrollTitlePreset(.typewriter)
+    static let wordByWord = BrollTitlePreset(.wordByWord)
+    static let elegant = BrollTitlePreset(.elegant)
+    static let frame = BrollTitlePreset(.frame)
+    static let neon = BrollTitlePreset(.neon)
+    static let glitch = BrollTitlePreset(.glitch)
+    static let sticker = BrollTitlePreset(.sticker)
+    static let quote = BrollTitlePreset(.quote)
+    static let place = BrollTitlePreset(.place)
+    static let ticker = BrollTitlePreset(.ticker)
+    static let highlight = BrollTitlePreset(.highlight)
+
+    /// Bütün katalog (galeri sırası): klasikler, sonra kit tasarımları
+    static var allCases: [BrollTitlePreset] { BrollTitleCatalog.presets }
+    static var classics: [BrollTitlePreset] { BrollTitleClassic.allCases.map(BrollTitlePreset.init) }
+
+    var title: String { classic?.title ?? design?.name.current ?? id }
+    var fields: [String] { classic?.fields ?? design?.fields.map(\.label.current) ?? [] }
+    var defaultSeconds: Double { classic?.defaultSeconds ?? design?.seconds ?? 4 }
+    var fullWidth: Bool { classic?.fullWidth ?? design?.fullWidth ?? false }
+    var defaultCenter: CGPoint { classic?.defaultCenter ?? design?.position ?? CGPoint(x: 0.5, y: 0.5) }
+    var anchoredLeft: Bool { classic?.anchoredLeft ?? (design?.anchor == .leading) }
+    var symbol: String { classic?.symbol ?? design?.symbol ?? "textformat" }
+    var category: BrollTitleCategory { classic?.category ?? design?.category ?? .typography }
+    var isClassic: Bool { classic != nil }
+    /// Görsel (logo) katmanı var
+    var usesImage: Bool { design?.usesImage ?? false }
+    /// Büyük harf düğmesi anlamlı mı
+    var hasUppercase: Bool { classic != nil || design?.uppercase != nil }
+    /// Denetçide gösterilecek renkler
+    var colorSlots: [BrollTitleColorSlot] { design?.colors.slots ?? [.text, .accent] }
+    var joinsFields: Bool { classic?.joinsFields ?? (design?.fields.count == 1) }
+
+    func maxLength(_ field: Int) -> Int {
+        if let c = classic { return c.maxLength(field) }
+        guard let f = design?.fields, f.indices.contains(field) else { return 80 }
+        return f[field].limit
+    }
+
+    /// Alanın sınıra göre kırpılmış metni
+    func limited(_ text: String, field: Int) -> String {
+        if let c = classic { return c.limited(text, field: field) }
+        var s = text
+        let n = maxLength(field)
+        if s.count > n { s = String(s.prefix(n)) }
+        if s.contains(where: \.isNewline) {
+            let parts = s.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            let m = BrollTitleClassic.maxLineBreaks
+            if parts.count > m + 1 {
+                s = (parts.prefix(m) + [parts.dropFirst(m).joined(separator: " ")[...]]).joined(separator: "\n")
+            }
+        }
+        return s
+    }
+
+    /// Aramada eşleşir mi: her sorgu kelimesi adda (iki dilde), kategoride (iki dilde), etiketlerde ya da kimlikte geçmeli.
+    /// Türkçe harfler katlanır (ı/İ/I → i, ş → s, ğ → g, ç → c, ö → o, ü → u), büyük/küçük harf fark etmez
+    func matches(_ query: String) -> Bool {
+        var hay = [id, category.names.tr, category.names.en]
+        if let c = classic { hay += [c.rawValue, c.names.tr, c.names.en] }
+        if let d = design { hay += [d.name.tr, d.name.en] + d.tags }
+        return BrollTitleSearch.matches(hay, query)
+    }
+
+    func make() -> BrollTitle {
+        if let c = classic { return c.make() }
+        guard let d = design else {
+            return BrollTitle(preset: self, texts: [], font: "", size: 1, color: .white, accent: .white,
+                              center: CGPoint(x: 0.5, y: 0.5), uppercase: false, tracking: 1)
+        }
+        var t = BrollTitle(preset: self, texts: d.fields.map(\.sample.current), font: "", size: 1,
+                           color: d.colors.text, accent: d.colors.accent, center: d.position,
+                           uppercase: d.uppercase ?? false, tracking: 1)
+        t.tone = d.colors.tone
+        return t
+    }
+}
+
+/// Kataloğun tamamı: 14 klasik + kendi kit tasarımlarım + üç paket. Deneme düzenekleri `register` ile ek tasarım koyabilir
+enum BrollTitleCatalog {
+    private static let lock = NSLock()
+    private static var extra: [BrollTitleDesign] = []
+    private static var cache: (presets: [BrollTitlePreset], byID: [String: BrollTitleDesign])?
+
+    /// Kit tasarımları, katalog sırasıyla
+    static var designs: [BrollTitleDesign] {
+        BrollTitleKitDesigns.all + BrollTitlePackType.designs + BrollTitlePackLower.designs + BrollTitlePackLogo.designs
+    }
+
+    private static func built() -> (presets: [BrollTitlePreset], byID: [String: BrollTitleDesign]) {
+        lock.lock(); defer { lock.unlock() }
+        if let c = cache { return c }
+        var byID: [String: BrollTitleDesign] = [:]
+        var order: [BrollTitlePreset] = BrollTitleClassic.allCases.map(BrollTitlePreset.init)
+        for d in designs + extra {
+            guard byID[d.id] == nil, BrollTitleClassic(rawValue: d.id) == nil else {
+                // Tekrarlanan kimlik: ilki kalır (yalnız hata ayıklama derlemesinde uyarı; lint `names` işi de bulur)
+                #if DEBUG
+                print("BrollTitleCatalog: duplicate title id \(d.id), first kept")
+                #endif
+                continue
+            }
+            byID[d.id] = d
+            order.append(BrollTitlePreset(id: d.id))
+        }
+        let c = (order, byID)
+        cache = c
+        return c
+    }
+
+    static var presets: [BrollTitlePreset] { built().presets }
+    static func design(_ id: String) -> BrollTitleDesign? { built().byID[id] }
+    static func presets(in c: BrollTitleCategory) -> [BrollTitlePreset] { presets.filter { $0.category == c } }
+
+    /// Deneme düzeneği için: kataloğa ek tasarım (uygulama kullanmaz)
+    static func register(_ ds: [BrollTitleDesign]) {
+        lock.lock(); extra += ds; cache = nil; lock.unlock()
+    }
+}
+
+/// Galeri araması: Türkçe harfleri katlayan, kelime kelime eşleştirme
+enum BrollTitleSearch {
+    /// "IŞIK", "ışık", "isik" → "isik"; "Satırlar" → "satirlar"
+    static func fold(_ s: String) -> String {
+        s.lowercased(with: Locale(identifier: "tr_TR"))
+            .replacingOccurrences(of: "ı", with: "i")
+            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    /// Sorgunun her kelimesi metinlerin birinde geçer mi (boş sorgu her şeyle eşleşir)
+    static func matches(_ hay: [String], _ query: String) -> Bool {
+        let words = fold(query).split(whereSeparator: { $0.isWhitespace || $0 == "," })
+        guard !words.isEmpty else { return true }
+        let text = hay.map(fold).joined(separator: " \u{1F} ")
+        return words.allSatisfy { text.contains($0) }
     }
 }

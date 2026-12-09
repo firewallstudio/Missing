@@ -1290,6 +1290,15 @@ enum FinderTags {
 
     // MARK: Dock'ta görünme
 
+    /// Süreç içindeki video düzenleyicisi açıldı / kapandı (Missing Video yokken): açıkken Dock'ta kal
+    func editorsChanged() {
+        if VideoDockPresence.wantsRegular(filesWindows: windows.count, editors: VideoDockPresence.openEditors()) {
+            if NSApp.activationPolicy() != .regular { becomeRegular() }
+        } else {
+            becomeAccessory()
+        }
+    }
+
     private func becomeRegular() {
         installMenu()
         installMouseButtons()
@@ -1302,7 +1311,8 @@ enum FinderTags {
         if let m = mouseMonitor { NSEvent.removeMonitor(m); mouseMonitor = nil }
         // Ayarlar ya da başka bir pencere açıkken Dock'tan çekilmek onu arkaya atmasın: biraz bekle
         DispatchQueue.main.async {
-            guard self.windows.isEmpty else { return }
+            // Süreç içinde açık video düzenleyicisi varsa Dock'ta kal (arkada kaybolmasın, ⌘Tab'da dursun)
+            guard !VideoDockPresence.wantsRegular(filesWindows: self.windows.count, editors: VideoDockPresence.openEditors()) else { return }
             NSApp.setActivationPolicy(.accessory)
             NSApp.applicationIconImage = nil
         }

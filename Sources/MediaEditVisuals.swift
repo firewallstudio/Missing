@@ -94,16 +94,60 @@ extension MediaEditProject {
     // MARK: Küçük resim
 
     /// `maxHeight` piksel cinsindendir. Görüntüsüz parça (video projesinde) siyah kare verir; ses projesinde nil.
+    /// B-roll ana parçasında kırpma ve çevirme uygulanır (ucuz; efekt, yakınlaştırma, döndürme uygulanmaz)
     func thumbnail(at time: CMTime, maxHeight: CGFloat) async -> CGImage? {
+        let img = await thumbnailRaw(at: time, maxHeight: maxHeight)
+        guard broll != nil, let img, let (i, _) = locate(time), let tr = segments[i].clip?.transform, Self.thumbnailLookKey(tr) != 0 else { return img }
+        return Self.thumbLook(img, tr)
+    }
+
+    /// Ana izdeki belirli bir parçanın küçük resmi (geçiş örtüşmesinde komşunun değil bu parçanın kırpması
+    /// ve çevirmesiyle). `time`: zaman çizelgesi anı, parçanın aralığına sıkıştırılır
+    func clipThumbnail(_ id: UUID, at time: CMTime, maxHeight: CGFloat) async -> CGImage? {
+        guard kind == .video, maxHeight >= 1, let i = segments.firstIndex(where: { $0.id == id }) else { return nil }
+        let seg = segments[i]
+        var st = seg.range.start
+        if broll != nil, i < spans.count {
+            let s = spans[i]
+            let off = max(.zero, min(time - s.start, s.duration - BrollTime.frame))
+            let local = s.contentOffset(off)
+            st = s.map.map { $0.source(at: local) } ?? seg.range.start + local
+        } else if let (j, off) = locate(time), j == i {
+            st = seg.range.start + off
+        }
+        let img = await thumbnailRaw(index: i, sourceTime: st, maxHeight: maxHeight)
+        guard let img, let tr = seg.clip?.transform, Self.thumbnailLookKey(tr) != 0 else { return img }
+        return Self.thumbLook(img, tr)
+    }
+
+    /// Küçük resmin görünüşünü belirleyen ayarların (kırpma ve çevirmeler) anahtarı: 0 = kaynağın kendisi.
+    /// Önbellek anahtarına eklenmeli (aynı kaynaktan iki parça farklı kırpılmış olabilir)
+    func thumbnailLookKey(_ id: UUID) -> Int {
+        let tr = segments.first { $0.id == id }?.clip?.transform ?? item(id)?.item.transform ?? .identity
+        return Self.thumbnailLookKey(tr)
+    }
+
+    nonisolated static func thumbnailLookKey(_ tr: BrollTransform) -> Int {
+        guard tr.cropL + tr.cropR + tr.cropT + tr.cropB > 0 || tr.flipH || tr.flipV else { return 0 }
+        var k = 0
+        for v in [tr.cropL, tr.cropR, tr.cropT, tr.cropB] { k = k &* 10007 &+ Int((v * 10000).rounded()) }
+        return (k &* 4 &+ (tr.flipH ? 1 : 0) &+ (tr.flipV ? 2 : 0)) | 1 << 62
+    }
+
+    private func thumbnailRaw(at time: CMTime, maxHeight: CGFloat) async -> CGImage? {
         guard kind == .video, maxHeight >= 1, let (i, off) = locate(time) else { return nil }
+        var st = segments[i].range.start + off
+        // B-roll: hız ve geçiş yarısı hesaba katılır
+        if broll != nil, let m = brollSourceTime(at: time) { st = m.source }
+        return await thumbnailRaw(index: i, sourceTime: st, maxHeight: maxHeight)
+    }
+
+    private func thumbnailRaw(index i: Int, sourceTime: CMTime, maxHeight: CGFloat) async -> CGImage? {
         let seg = segments[i]
         let h = Int(maxHeight.rounded())
         guard seg.hasVideo, let src = sources[seg.source] else { return Self.blackImage(aspect: renderSize, height: h) }
         if src.isStill { return await stillThumbnail(src.url, height: h) }
-
-        var st = seg.range.start + off
-        // B-roll: hız ve geçiş yarısı hesaba katılır
-        if broll != nil, let m = brollSourceTime(at: time) { st = m.source }
+        var st = sourceTime
         if st >= seg.range.end { st = max(seg.range.start, seg.range.end - src.frameDuration) }
         let key = "\(src.url.path)#\(h)#\(Int((st.seconds * 5).rounded()))"
         if let img = thumbCache[key] { return img }
@@ -132,6 +176,29 @@ extension MediaEditProject {
     /// B-roll katman öğesinin küçük resmi; `local`: öğenin başından. Yazıda ve sesi olan ses öğesinde nil
     /// (yazının görüntüsü BrollTitleRenderer'dan, sesin dalga biçimi `peaks(for:)` ile alınır)
     func itemThumbnail(_ id: UUID, at local: CMTime, maxHeight: CGFloat) async -> CGImage? {
+        let img = await itemThumbnailRaw(id, at: local, maxHeight: maxHeight)
+        guard let img, let tr = item(id)?.item.transform, Self.thumbnailLookKey(tr) != 0 else { return img }
+        return Self.thumbLook(img, tr)
+    }
+
+    /// Küçük resme kırpma ve yatay / dikey çevirme (yalnız bunlar; gerisi küçük resimde gösterilmez)
+    nonisolated static func thumbLook(_ img: CGImage, _ tr: BrollTransform) -> CGImage {
+        let w = Double(img.width), h = Double(img.height)
+        var out = img
+        if tr.cropL + tr.cropR + tr.cropT + tr.cropB > 0 {
+            let r = CGRect(x: w * tr.cropL, y: h * tr.cropT, width: w * (1 - tr.cropL - tr.cropR), height: h * (1 - tr.cropT - tr.cropB)).integral
+            if r.width >= 1, r.height >= 1, let c = img.cropping(to: r) { out = c }
+        }
+        guard tr.flipH || tr.flipV,
+              let ctx = CGContext(data: nil, width: out.width, height: out.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return out }
+        ctx.translateBy(x: tr.flipH ? CGFloat(out.width) : 0, y: tr.flipV ? CGFloat(out.height) : 0)
+        ctx.scaleBy(x: tr.flipH ? -1 : 1, y: tr.flipV ? -1 : 1)
+        ctx.draw(out, in: CGRect(x: 0, y: 0, width: out.width, height: out.height))
+        return ctx.makeImage() ?? out
+    }
+
+    private func itemThumbnailRaw(_ id: UUID, at local: CMTime, maxHeight: CGFloat) async -> CGImage? {
         guard maxHeight >= 1, let (_, it) = item(id), let m = it.media, m.hasVideo || m.isStill,
               let src = sources[m.source] else { return nil }
         let h = Int(maxHeight.rounded())

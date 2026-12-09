@@ -316,6 +316,7 @@ import UserNotifications
         switcher.stop()
         restoreNativeHotkeys()
         FileIndex.shared.stop()
+        Monitors.releaseParked(environment: .system, defaults: .standard)   // kapalı sayılan ekranlar geri açılır
     }
 
     /// macOS'un ⌘⇧3/4/5/6 ve ⌘< kısayollarını ayarlara göre kapat/aç (sadece kısayol dinleyicisi çalışıyorsa)
@@ -549,23 +550,34 @@ import UserNotifications
 
 @main enum MissingMain {
     @MainActor static func main() {
-        // Bekçi kipi: ana Missing çökerse imleç ayarlarını sistemdekine geri al
-        let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--mouse-guard"), i + 1 < args.count, let pid = pid_t(args[i + 1]) {
-            MousePointer.runGuard(parent: pid)
+        // Kip, paketin yerinden: Missing.app/Contents/Helpers/Missing Video.app içinden çalışıyorsa yalnız düzenleyici
+        // (menü çubuğu makinesinin hiçbiri başlamaz, bkz. VideoApp.swift); "--mouse-guard <pid>" bekçi kipi
+        let mode = StartupMode.current
+        for step in StartupStep.plan(for: mode) {
+            switch step {
+            case .readMissingSettings: VideoDefaults.readMissingSettings()   // her ayar okumasından önce
+            case .videoApp: VideoApp.run()
+            // Bekçi kipi: ana Missing çökerse imleç ayarlarını sistemdekine geri al
+            case .mouseGuard: if case .mouseGuard(let pid) = mode { MousePointer.runGuard(parent: pid) }
+            // Aynı anda iki Missing çalışmasın (ör. /Applications'taki ve proje klasöründeki kopya)
+            case .singleInstance: SingleInstance.ensure()
+            // Önceki çalışma bekçisiz kapandıysa kalan imleç ayarlarını geri al
+            case .restoreMouseLeftovers: MousePointer.restoreLeftovers()
+            // Önceki çalışma çöktüyse "kapalı sayılan" monitörler geri açılır
+            case .restoreMonitorLeftovers: Monitors.releaseParked(environment: .system, defaults: .standard)
+            case .onboardingPrepare: Onboarding.prepare()   // eski kurulumlarda ilk kurulum ekranı çıkmasın
+            case .migrations:
+                Migration.run()   // eski GlassTab/AudioHop ayarlarını taşı (DeviceStore'dan önce)
+                FeatureMigration.run()   // eski sekme anahtarları (section.*) → özellik başına bayraklar
+            case .videoListener: VideoLauncher.listen()   // Missing Video kaydettiği dosyayı haber verir
+            case .menuBarApp:
+                let app = NSApplication.shared
+                let delegate = AppDelegate()
+                app.delegate = delegate
+                app.setActivationPolicy(.accessory)
+                app.run()
+            }
         }
-        // Aynı anda iki Missing çalışmasın (ör. /Applications'taki ve proje klasöründeki kopya)
-        SingleInstance.ensure()
-        // Önceki çalışma bekçisiz kapandıysa kalan imleç ayarlarını geri al
-        MousePointer.restoreLeftovers()
-        Onboarding.prepare()   // eski kurulumlarda ilk kurulum ekranı çıkmasın
-        Migration.run()   // eski GlassTab/AudioHop ayarlarını taşı (DeviceStore'dan önce)
-        FeatureMigration.run()   // eski sekme anahtarları (section.*) → özellik başına bayraklar
-        let app = NSApplication.shared
-        let delegate = AppDelegate()
-        app.delegate = delegate
-        app.setActivationPolicy(.accessory)
-        app.run()
     }
 }
 

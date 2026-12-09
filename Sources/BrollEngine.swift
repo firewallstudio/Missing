@@ -59,6 +59,16 @@ extension MediaEditProject {
         }
         var out = list
         out.replaceSubrange(i...i, with: [a, b])
+        // Efektler kesimde sürsün: aynı tohum ve toplam süre; ikinci yarı ilkinin bittiği efekt anından başlar
+        let nsp = BrollLayout.spans(out)
+        if i + 1 < nsp.count, var ca = out[i].clip, var cb = out[i + 1].clip {
+            let fx = clip.fxTime
+            ca.fxTime = BrollFXTime(offset: fx.offset, span: fx.span ?? s.content.seconds, seed: fx.seed ?? BrollLook.seed(seg.id))
+            cb.fxTime = BrollFXTime(offset: fx.offset + (nsp[i + 1].contentStart - nsp[i].contentStart).seconds,
+                                    span: ca.fxTime.span, seed: ca.fxTime.seed)
+            out[i].clip = ca
+            out[i + 1].clip = cb
+        }
         return out
     }
 

@@ -21,15 +21,18 @@ struct BrollTrack: Identifiable, Equatable {
     var muted: Bool
     /// Yalnız görüntü katmanı: çizilmez
     var hidden: Bool
+    /// Kullanıcının eklediği satır (`addTrack`): boşalınca silinmez, yalnız `removeTrack` siler
+    var pinned: Bool
 
     init(id: UUID = UUID(), kind: BrollTrackKind, items: [BrollTrackItem] = [], volume: Double = 1,
-         muted: Bool? = nil, hidden: Bool = false) {
+         muted: Bool? = nil, hidden: Bool = false, pinned: Bool = false) {
         self.id = id
         self.kind = kind
         self.items = items
         self.volume = volume
         self.muted = muted ?? (kind == .video)
         self.hidden = hidden
+        self.pinned = pinned
     }
 }
 
@@ -40,14 +43,23 @@ struct BrollTrackItem: Identifiable, Equatable {
     /// Zaman çizelgesinde, en az 3 kare
     var duration: CMTime
     var content: Content
+    /// Dönüşüm (medya ve yazı); kimlik: 4.8.0 çizimi
+    var transform: BrollTransform
+    /// Efektler, sırayla
+    var effects: [BrollEffect]
+    /// Efekt saati (bölmede yarılara yazılır; bkz. `BrollFXTime`)
+    var fxTime = BrollFXTime()
 
     enum Content: Equatable { case media(BrollMediaRef), title(BrollTitle) }
 
-    init(id: UUID = UUID(), start: CMTime, duration: CMTime, content: Content) {
+    init(id: UUID = UUID(), start: CMTime, duration: CMTime, content: Content,
+         transform: BrollTransform = .identity, effects: [BrollEffect] = []) {
         self.id = id
         self.start = start
         self.duration = duration
         self.content = content
+        self.transform = transform
+        self.effects = effects
     }
 
     var end: CMTime { start + duration }
@@ -67,13 +79,17 @@ struct BrollMediaRef: Equatable {
     var placement: BrollPlacement = BrollPlacement()
 }
 
+/// Öğenin yumuşak giriş / çıkışı (görüntü ve ses). Ölçek, konum, saydamlık 4.9.0'dan beri `BrollTrackItem.transform`ta
 struct BrollPlacement: Equatable {
-    /// 1 = tuvali doldurur (ana izdeki doldurma / bulanık sığdırma kuralı)
+    /// Saniye; öğenin yarısıyla sınırlı
+    var fadeIn = 0.2, fadeOut = 0.2
+}
+
+/// 4.8.0 denetçisinin yerleşimi (köprü): ölçek, merkez (normalleştirilmiş, y yukarı), saydamlık, yumuşak geçişler
+struct BrollItemLayout: Equatable {
     var scale = 1.0
-    /// Normalleştirilmiş, y yukarı
     var center = CGPoint(x: 0.5, y: 0.5)
     var opacity = 1.0
-    /// Saniye; öğenin yarısıyla sınırlı
     var fadeIn = 0.2, fadeOut = 0.2
 }
 
@@ -419,7 +435,11 @@ extension MediaEditProject {
         guard p - it.start >= Self.brollMinItem, it.end - p >= Self.brollMinItem else { return }
         var a = it
         a.duration = p - it.start
-        var b = BrollTrackItem(start: p, duration: it.end - p, content: it.content)
+        var b = BrollTrackItem(start: p, duration: it.end - p, content: it.content, transform: it.transform, effects: it.effects)
+        // Efektler kesimde sürsün: aynı tohum, aynı toplam süre, ikinci yarı ilkinin bittiği efekt anından başlar
+        a.fxTime = BrollFXTime(offset: it.fxTime.offset, span: it.fxTime.span ?? it.duration.seconds,
+                               seed: it.fxTime.seed ?? BrollLook.seed(it.id))
+        b.fxTime = BrollFXTime(offset: it.fxTime.offset + (p - it.start).seconds, span: a.fxTime.span, seed: a.fxTime.seed)
         if case .media(var m) = it.content {
             var ma = m
             ma.placement.fadeOut = 0
@@ -448,21 +468,143 @@ extension MediaEditProject {
         }
     }
 
-    /// Yerleşim (ölçek 0,05…4, saydamlık 0…1, yumuşak giriş / çıkış 0…10 sn; çizimde öğenin yarısıyla sınırlanır)
+    /// Yumuşak giriş / çıkış (0…10 sn; çizimde öğenin yarısıyla sınırlanır)
     func setPlacement(_ id: UUID, _ p: BrollPlacement) {
         var c = p
-        c.scale = max(0.05, min(4, p.scale.isFinite ? p.scale : 1))
-        c.opacity = max(0, min(1, p.opacity.isFinite ? p.opacity : 1))
         c.fadeIn = max(0, min(10, p.fadeIn.isFinite ? p.fadeIn : 0))
         c.fadeOut = max(0, min(10, p.fadeOut.isFinite ? p.fadeOut : 0))
-        let x = p.center.x.isFinite ? p.center.x : 0.5, y = p.center.y.isFinite ? p.center.y : 0.5
-        c.center = CGPoint(x: max(-1, min(2, x)), y: max(-1, min(2, y)))
         updateItem(id) { it, _ in
             guard case .media(var m) = it.content else { return false }
             m.placement = c
             it.content = .media(m)
             return true
         }
+    }
+
+    // MARK: Dönüşüm ve efektler (4.9.0)
+
+    private static func clampEffects(_ e: [BrollEffect]) -> [BrollEffect] {
+        e.prefix(BrollEffects.maxPerTarget).map { var x = $0
+            x.amount = x.amount.isFinite ? max(0, min(1, x.amount)) : x.kind.defaultAmount
+            x.speed = x.speed.isFinite ? max(0.25, min(4, x.speed)) : 1
+            return x }
+    }
+
+    /// Ana izdeki parçanın (video ya da görsel) dönüşümü
+    func setTransform(clip id: UUID, _ t: BrollTransform) {
+        guard let i = segments.firstIndex(where: { $0.id == id }), segments[i].clip != nil else { return }
+        var new = segments
+        new[i].clip?.transform = t.clamped
+        commit(new, broll: broll)
+    }
+
+    /// Katman öğesinin (görüntü katmanındaki medya ya da yazı) dönüşümü; ses katmanındaki öğede yok sayılır
+    func setTransform(item id: UUID, _ t: BrollTransform) {
+        updateItem(id) { it, track in
+            guard track.kind == .video else { return false }
+            it.transform = t.clamped
+            return true
+        }
+    }
+
+    /// Efekt listesi değişti mi (ekleme, silme, sıra): o zaman bölmeden kalan efekt saati sıfırlanır (yeni giriş
+    /// efekti bu parçanın başında oynasın); miktar / hız / açık-kapalı değişince saat korunur. Tohum hep kalır.
+    private static func fxTime(_ old: BrollFXTime, from a: [BrollEffect], to b: [BrollEffect]) -> BrollFXTime {
+        guard a.map(\.id) != b.map(\.id) else { return old }
+        return BrollFXTime(offset: 0, span: nil, seed: old.seed)
+    }
+
+    /// En çok `BrollEffects.maxPerTarget` efekt: fazlası kabul edilmez (listenin ilk N'i kalır)
+    func setEffects(clip id: UUID, _ e: [BrollEffect]) {
+        guard let i = segments.firstIndex(where: { $0.id == id }), let clip = segments[i].clip else { return }
+        var new = segments
+        let ne = Self.clampEffects(e)
+        new[i].clip?.fxTime = Self.fxTime(clip.fxTime, from: clip.effects, to: ne)
+        new[i].clip?.effects = ne
+        commit(new, broll: broll)
+    }
+
+    func setEffects(item id: UUID, _ e: [BrollEffect]) {
+        updateItem(id) { it, track in
+            guard track.kind == .video else { return false }
+            let ne = Self.clampEffects(e)
+            it.fxTime = Self.fxTime(it.fxTime, from: it.effects, to: ne)
+            it.effects = ne
+            return true
+        }
+    }
+
+    /// Bu parçaya / öğeye bir efekt daha eklenebilir mi (sınır `BrollEffects.maxPerTarget`)
+    func canAddEffect(to id: UUID) -> Bool {
+        let n = segments.first { $0.id == id }?.clip?.effects.count ?? item(id)?.item.effects.count ?? 0
+        return n < BrollEffects.maxPerTarget
+    }
+
+    /// Birleştirme (blend) bu hedefte çizime etki eder mi: görüntü katmanındaki öğede evet; ana parçada hayır
+    /// (altında yalnız siyah var, ana parçada saklanan değer çizimde yok sayılır), ses katmanında hayır
+    func blendApplies(to id: UUID) -> Bool {
+        guard let (t, _) = item(id) else { return false }
+        return t.kind == .video
+    }
+
+    /// Ana parça ya da katman öğesi: dönüşüm kimliğe döner (efektler kalır)
+    func resetTransform(_ id: UUID) {
+        if segments.contains(where: { $0.id == id }) { setTransform(clip: id, .identity) } else { setTransform(item: id, .identity) }
+    }
+
+    /// Ana parçanın dönüşümü / efektleri (UI için kısa yol)
+    func clipTransform(_ id: UUID) -> BrollTransform? { segments.first { $0.id == id }?.clip?.transform }
+    func clipEffects(_ id: UUID) -> [BrollEffect]? { segments.first { $0.id == id }?.clip?.effects }
+
+    // MARK: 4.8.0 denetçisinin yerleşimi (yeni denetçi gelene dek arayüz için köprü)
+
+    /// Ölçek = transform.zoom, merkez = normalleştirilmiş y yukarı (transform.position'dan), saydamlık, yumuşak geçişler
+    func itemLayout(_ id: UUID) -> BrollItemLayout? {
+        guard let (_, it) = item(id), let m = it.media else { return nil }
+        let t = it.transform
+        return BrollItemLayout(scale: t.zoom, center: CGPoint(x: 0.5 + t.position.x, y: 0.5 - t.position.y), opacity: t.opacity,
+                               fadeIn: m.placement.fadeIn, fadeOut: m.placement.fadeOut)
+    }
+
+    func setItemLayout(_ id: UUID, _ l: BrollItemLayout) {
+        updateItem(id) { it, _ in
+            guard case .media(var m) = it.content else { return false }
+            m.placement.fadeIn = max(0, min(10, l.fadeIn.isFinite ? l.fadeIn : 0))
+            m.placement.fadeOut = max(0, min(10, l.fadeOut.isFinite ? l.fadeOut : 0))
+            it.content = .media(m)
+            var t = it.transform
+            t.zoom = l.scale
+            t.position = CGPoint(x: l.center.x - 0.5, y: 0.5 - l.center.y)
+            t.opacity = l.opacity
+            it.transform = t.clamped
+            return true
+        }
+    }
+
+    // MARK: Satırlar
+
+    /// Boş satır ekler (görüntü en üste, ses en alta); boşalınca silinmez
+    @discardableResult
+    func addTrack(kind: BrollTrackKind) -> UUID {
+        guard broll != nil else { return UUID() }
+        var new = tracks
+        let t = BrollTrack(kind: kind, pinned: true)
+        Self.insertTrack(t, into: &new)
+        commitTracks(new)
+        return t.id
+    }
+
+    /// Satırı kendi türünün içinde `index` sırasına taşır (görüntü: 0 = ana izin hemen üstü; ses: 0 = en üst)
+    func moveTrack(_ id: UUID, to index: Int) {
+        guard let t = track(id) else { return }
+        var same = tracks.filter { $0.kind == t.kind }
+        guard let from = same.firstIndex(where: { $0.id == id }) else { return }
+        let to = max(0, min(index, same.count - 1))
+        guard to != from else { return }
+        same.insert(same.remove(at: from), at: to)
+        let video = t.kind == .video ? same : tracks.filter { $0.kind == .video }
+        let audio = t.kind == .audio ? same : tracks.filter { $0.kind == .audio }
+        commitTracks(video + audio)
     }
 
     // MARK: Katman ayarları
@@ -561,6 +703,19 @@ extension MediaEditProject {
     // MARK: Geçiş sesleri
 
     /// Geçiş seslerinin zaman çizelgesindeki yerleri (mixer.sfxOn kapalıyken de hesaplanır; çalınmaz)
+    /// "Otomatik" ses bu geçişte hangi ses olur (geçişin parçasından sonra; geçiş sesi yoksa nil). Çekim (ilk / ikinci)
+    /// parçanın kendi tohumundan: başka yerdeki düzenlemeler değiştirmez; bölünen parçada geçişi taşıyan yarı aynı
+    /// tohumu taşır. Arayüz ve `sfxSpans` bu işlevi kullanır.
+    func autoSFXKind(after clipID: UUID) -> BrollSFXKind? {
+        guard let seg = segments.first(where: { $0.id == clipID }), let clip = seg.clip else { return nil }
+        return Self.autoSFXKind(clip.transition.kind, clip: clip, id: seg.id)
+    }
+
+    static func autoSFXKind(_ kind: BrollTransitionKind, clip: BrollClip, id: UUID) -> BrollSFXKind? {
+        let seed = clip.fxTime.seed ?? BrollLook.seed(id)
+        return BrollSFX.kind(for: kind, index: Int(truncatingIfNeeded: (seed >> 17) & 1))
+    }
+
     var sfxSpans: [BrollSFXSpan] {
         guard broll != nil, segments.count > 1 else { return [] }
         let sp = spans, total = duration
@@ -573,7 +728,7 @@ extension MediaEditProject {
             var kind: BrollSFXKind?
             switch t.sound {
             case .none: kind = nil
-            case .auto: kind = sp[i].outT > .zero ? BrollSFX.kind(for: t.kind) : nil
+            case .auto: kind = sp[i].outT > .zero ? Self.autoSFXKind(t.kind, clip: clip, id: segments[i].id) : nil
             case .kind(let k): kind = k
             }
             guard let k = kind, let f = BrollSFXSource.file(k) else { continue }

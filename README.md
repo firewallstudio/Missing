@@ -102,14 +102,16 @@ The ⌘⇧5 palette can also capture or record just one window. Window captures 
 
 **External displays**
 
-<div align="center"><img src="docs/images/en/monitor.png" alt="Settings › Screen › External displays: Monitor A with brightness and volume sliders, its inputs with one tagged This Mac, Try buttons, and Add input" width="577"></div>
+<div align="center"><img src="docs/images/en/monitor.png" alt="Settings › Screen › External displays: Monitor A with brightness and volume sliders, its inputs with one tagged This Mac, Try buttons, Add input, and the Treat as off while on another input switch turned on" width="577"></div>
 
 - **Brightness and volume** sliders in the menu bar panel, over DDC/CI. The volume slider can be set per display to **Automatic**, **Always show** or **Don't show**. When the sound plays through the display, the keyboard's volume keys change its volume too (see [Sound](#sound)).
 - **Switch the input** from the menu bar. Press **Identify inputs** once in Settings › Screen: the Mac asks the display which inputs it has and which one it is on. Each display is remembered by its model and serial number, so unplugging it keeps everything.
 - **Remove** inputs you never use, and **add** one the display did not report (USB-C, for example). Name the inputs and test one with **Try**. Some LG and Samsung displays need **Try another way**.
 - The input the Mac is plugged into is tagged **This Mac**. When the display shows another input but stays connected (often over HDMI), **Switch back** appears.
+- **Treat as off while on another input** (per display, under its inputs in Settings, off at first): when you switch that display to another input from the menu bar, the Mac treats it as unplugged a couple of seconds later, so the pointer cannot wander onto it and its windows move to your other displays. The panel lists it as **Treated as off** with **Bring back**; that, or choosing the Mac's own input, turns the display back on and switches it to the Mac.
+- It does this straight away only when Missing can tell you still have a screen you can see: the Mac's own display is open, another display shows this Mac, or you confirmed that display before. Otherwise a 15-second prompt, **Monitor A is treated as off**, appears on your other displays: **Keep** keeps it off and that display is not asked about again; **Undo**, or no answer, brings it back. If no other display would stay on, nothing is turned off and the panel shows **Not treated as off** for a few seconds. Missing gives displays back when it quits, at its next launch, when your other display goes away, and when you turn the switch or the feature off.
 
-Limits: the display has to support DDC/CI, and some ignore the commands. Once a display switches away, the Mac usually can no longer talk to it; come back with the display's own button or from the other device. Apple silicon only, and not through DisplayLink docks.
+Limits: the display has to support DDC/CI, and some ignore the commands. Once a display switches away, the Mac usually can no longer talk to it; come back with the display's own button or from the other device. For the same reason **Bring back** may still need the display's own input button, and Treat as off only knows about switches made from Missing, not with the display's buttons. Two displays of the same model can't be told apart, so neither is treated as off; you can still switch their inputs. Apple silicon only, and not through DisplayLink docks.
 
 ## Files
 
@@ -124,7 +126,7 @@ Missing's own file window, separate from Finder. Open it from **Settings › Fil
 - **Search (⌘Space):** opens file search in the folder you are in; **Tab** widens it to the whole Mac.
 - **Preview (Space):** a preview window in the theme's style that does not take focus, so the arrow keys keep moving the selection. Pinch, or **⌥** + scroll wheel, zooms a picture or a video toward the pointer; double-click goes back.
 - **Mark up photos:** pen, highlighter, arrow, rectangle, ellipse and text, with undo. Save over the original (it goes to the Trash) or as a new file next to it.
-- **Audio and video editor:** cut, trim, split, reorder and join clips on a timeline. Save over the original, as a new file, or export as MP4 (H.264 or HEVC), MOV, M4A, WAV, AIFF or CAF. Cuts that stay in the same format are written without re-encoding.
+- **Audio and video editor:** cut, trim, split, reorder and join clips on a timeline. Save over the original, as a new file, or export as MP4 (H.264 or HEVC), MOV, M4A, WAV, AIFF or CAF. Cuts that stay in the same format are written without re-encoding. The editor runs as **Missing Video**, a small app inside Missing with its own Dock icon and place in ⌘Tab; it quits when you close its last window, and quitting or logging out with unsaved changes asks about each edited video first.
 - **Rename many at once:** select two or more items and choose Rename. They become `name-1`, `name-2`, … in the order you see them, each keeping its extension, with a preview before you confirm. One **⌘Z** undoes the whole rename.
 - **Sidebar:** favorites kept in sync with Finder's, disks with their free space and an eject button, cloud folders, tags, Recents, Trash and Network.
 - **Status bar:** the item count, the free space on the disk (right on external disks too) and, after a `|`, the size of the folder you are in.
@@ -137,7 +139,7 @@ Two options, both off at first: **Finder in the Dock** opens Files when you clic
 
 ## B-roll videos
 
-<div align="center"><img src="docs/images/en/broll.gif" alt="Animation: the Create B-roll Video window with its transition cards playing, then the finished video cutting between invented pictures and a clip with Film burn, Seamless, Whip pan and Glitch, then the result in the editor with a marker for each transition" width="600"></div>
+<div align="center"><img src="docs/images/en/broll.gif" alt="Animation: the Create B-roll Video window with its transition cards playing, then the finished video with two animated titles, Film burn's warm light sweep, Seamless, Whip pan and Glitch, then the result in the editor with the effects library open" width="600"></div>
 
 Select two or more pictures and videos in Files, right-click and choose **Create B-roll Video…**. Missing edits them into a short video with transitions, on your Mac, without the internet.
 
@@ -145,15 +147,19 @@ Select two or more pictures and videos in Files, right-click and choose **Create
 - **Format and pace:** horizontal, vertical or square; Calm, Balanced or Quick.
 - **The edit is automatic:** pictures slowly zoom or pan, and neighbours never move the same way. From each video Missing takes its best few seconds, the sharpest and liveliest part, and speeds up into and out of energetic transitions.
 - **Then it is yours:** the result opens in the editor clip by clip. Click a transition marker to change it or its length; change a clip's speed, a picture's duration and motion; add and remove clips; **Reshuffle** for a new mix.
-- **Layers:** add pictures, videos and titles on layers above the main track and sounds on layers below it; rows open as you add. Move, trim and split the items; they snap to edges and to the playhead. Every layer has its own volume, mute and hide, and so do the clips' own audio and the transition sounds.
+- **Layers:** add pictures, videos and titles on layers above the main track and sounds on layers below it; rows open as you add, or add an empty picture or audio row with **+**. Move, trim and split the items; they snap to edges and to the playhead. Every layer has its own volume, mute and hide, and so do the clips' own audio and the transition sounds. A row's menu moves it up or down or deletes it. Drag the divider under the picture to make the timeline taller; double-click it for automatic height.
 - **Slip and full length:** with the slip tool (**Y**, or drag with **⌥**) a shortened clip keeps its place and length while you slide which part of the video it shows. **Full length** brings a clip back to its whole video in one step.
-- **Titles:** 14 ready-made animated designs, from a big title and a lower third to a typewriter, neon and a sticker. Pick one, then change its texts, font, size, colours and position.
-- **Transition sounds:** each transition gets a matching sound (a whoosh, a whip, a burn, a flash…). Pick another one or none for a single transition, or turn them all down.
+- **Clip settings:** select a clip, a layer item or a title and the panel on the right shows **Transform** (zoom, separate width and height, position, rotation, flip), **Cropping** (each edge and softness), **Composite** (blend mode for layers, opacity) and **Fit** (Automatic, Fill, Fit, Stretch; rounded corners). Titles have Transform and Composite. Type a value, or double-click a slider to reset it; on the picture, drag to move and drag a corner to scale.
+- **Effects:** **Effects** opens a library of 68 effects in seven groups (Motion, Color, Light, Blur, Stylize, Distort, Retro), each card previewing itself; search by name. Add one with **+**, a double-click, or drag it onto a clip, a layer item or the picture. Up to six per clip, each with its own amount, switch and order; clips with effects show **fx**.
+- **Titles:** 174 animated designs in three tabs: **Typography** (79), **Lower third** (62) and **Logo** (33), which animates your own picture (PNG, JPEG, HEIC, PDF or SVG). Search by name and point at a card to see it move. Pick one, then change its texts, font, size, colours and position.
+- **Transition sounds:** 28 sounds in four groups (whooshes, hits, risers, textures). Each transition gets a matching one; pick another or none for a single transition, or turn them all down. **Sound › Sound effects** also puts one on an audio row.
 - **Save** writes a new `B-roll.mp4` next to the first file. The originals are not touched.
 
-<div align="center"><img src="docs/images/en/broll-editor.png" alt="The B-roll editor: two title and picture layers above the main track with its transition markers, a row of transition sounds and two audio layers below, each with its own volume, and the title panel open beside the picture" width="640"></div>
+<div align="center"><img src="docs/images/en/broll-editor.png" alt="The B-roll editor: the effects library on the left, a rotated picture-in-picture selected on the stage with its Transform settings on the right, an empty added row above two layers of titles and pictures, clips marked fx, a row of transition sounds and two audio layers" width="640"></div>
 
-<div align="center"><img src="docs/images/en/broll-titles.png" alt="The title designs: Big title, Stack, Lower third, Typewriter, Word by word, Elegant, Frame, Neon, Glitch, Sticker, Quote, Place and date, Ticker and Highlight" width="640"></div>
+<div align="center"><img src="docs/images/en/broll-effects.png" alt="The Color group of the effects library beside a clip's settings: Transform open, Cropping, Composite and Fit folded, and three effects, Cool, Film Grain and Handheld, each with its switch and sliders" width="460"></div>
+
+<div align="center"><img src="docs/images/en/broll-titles.png" alt="The title gallery on its Typography tab, with Lower third and Logo tabs and a search field: Big title, Stack, Typewriter, Word by word, Elegant, Frame, Neon, Glitch, Sticker, Quote, Highlight and Rising slab" width="640"></div>
 
 It has its own switch under Files window in Settings › Features.
 
@@ -272,7 +278,7 @@ Nothing leaves your Mac. The only network requests are the update check and down
 curl -fsSL https://raw.githubusercontent.com/firewallstudio/Missing/main/install.sh | bash
 ```
 
-The script downloads the latest release, installs it only if it is signed with the Missing certificate, and puts it in **Applications**. Or download `Missing.zip` from [Releases](https://github.com/firewallstudio/Missing/releases/latest) and drag `Missing.app` into **Applications**.
+The script downloads the latest release, installs it only if it is signed with the Missing certificate, and puts it in **Applications**. Or download `Missing.zip` (about 30 MB) from [Releases](https://github.com/firewallstudio/Missing/releases/latest) and drag `Missing.app` into **Applications**.
 
 Missing updates itself from inside the app, always into `/Applications`, and only installs builds signed with its certificate. Only one Missing runs at a time.
 
@@ -295,6 +301,8 @@ Every release is signed with the same certificate (`signing/Missing.pem`, "Missi
 Missing includes [Mole](https://github.com/tw93/Mole) `V1.75.0` (commit `9c8d45c`), an open-source Mac cleaner licensed under the GNU General Public License v3.0. It is included unmodified and runs as a separate program; Missing's MIT licence does not cover it. Its files, licence and notes are in [`Vendor/mole/`](Vendor/mole/) in this repository (`LICENSE`, `VERSION`, `README.md`, `THIRD-PARTY.md`) and in `Missing.app/Contents/Resources/mole/` in the app. Its complete source, including the Go programs `analyze` and `status`, is at <https://github.com/tw93/Mole/tree/V1.75.0>. Missing is not affiliated with or endorsed by the Mole project.
 
 The Mouse feature adapts techniques from LinearMouse (MIT); see [`docs/THIRD-PARTY-NOTICES.md`](docs/THIRD-PARTY-NOTICES.md).
+
+The 28 transition sounds were rendered for Missing with [earshot](https://github.com/Leonxlnx/earshot) (MIT), an open-source tool that synthesizes sound effects in code; no audio files were copied from it, and earshot is not included in the app.
 
 ## Licence
 

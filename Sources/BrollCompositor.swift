@@ -18,6 +18,38 @@ import CoreImage
 // hangi katman öğelerinin (alttan üste) çizileceğini taşır. Önizleme, dışa aktarma ve kare alma aynı yoldan geçer.
 // Projenin süresi ana izin sonudur: ondan taşan katman öğeleri orada kesilir (ses son 0,3 sn'de kısılır).
 
+/// Bir öğenin görünüşü (4.9.0): dönüşüm ve efektler. Kimlik dönüşüm + açık efekt yok: 4.8.0 çizimi, ek iş yok
+struct BrollLook: @unchecked Sendable {
+    var transform = BrollTransform.identity
+    var effects: [BrollEffect] = []
+    /// Efektlerin rastgeleliği için (öğeye özgü, kararlı; bölünen parçanın yarılarında aynı)
+    var seed: UInt64 = 0
+    /// Efekt saati: parçanın başındaki değeri ve toplam süre (nil: parçanın kendi uzunluğu). Bkz. `BrollFXTime`
+    var fxOffset = 0.0
+    var fxSpan: Double?
+
+    init(transform: BrollTransform = .identity, effects: [BrollEffect] = [], seed: UInt64 = 0) {
+        self.transform = transform
+        self.effects = effects
+        self.seed = seed
+    }
+
+    /// Kayıtlı parça / öğeden: tohum `fxTime.seed` ya da kimlikten
+    init(transform: BrollTransform, effects: [BrollEffect], fx: BrollFXTime, id: UUID) {
+        self.init(transform: transform, effects: effects, seed: fx.seed ?? Self.seed(id))
+        fxOffset = fx.offset
+        fxSpan = fx.span
+    }
+
+    var activeEffects: [BrollEffect] { effects.prefix(BrollEffects.maxPerTarget).filter { $0.on } }
+    var isPlain: Bool { transform.isIdentity && !effects.contains { $0.on } }
+
+    static func seed(_ id: UUID) -> UInt64 {
+        let u = id.uuid
+        return [u.0, u.1, u.2, u.3, u.4, u.5, u.6, u.7].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+    }
+}
+
 /// Bir parçanın çizim bilgisi
 struct BrollLayer: @unchecked Sendable {
     enum Source { case still(URL), video(CMPersistentTrackID) }
@@ -26,6 +58,7 @@ struct BrollLayer: @unchecked Sendable {
     let motion: BrollMotion?
     let contentStart: CMTime
     let content: CMTime
+    var look = BrollLook()
 
     func progress(at t: CMTime) -> Double {
         let d = content.seconds
@@ -39,10 +72,12 @@ struct BrollOverlay: @unchecked Sendable {
     enum Source { case still(URL), video(CMPersistentTrackID), title(BrollTitle) }
     let source: Source
     let orientation: CGImagePropertyOrientation
-    let placement: BrollPlacement
+    /// Yumuşak giriş / çıkış
+    let fades: BrollPlacement
     /// Öğenin zaman çizelgesindeki başı ve (kesilmemiş) süresi
     let start: CMTime
     let duration: CMTime
+    var look = BrollLook()
 
     /// Saydamlık × yumuşak giriş / çıkış (her biri öğenin yarısıyla sınırlı)
     func alpha(at t: CMTime) -> Double {
@@ -50,10 +85,191 @@ struct BrollOverlay: @unchecked Sendable {
         guard d > 0 else { return 0 }
         let local = (t - start).seconds
         var f = 1.0
-        let fi = min(max(0, placement.fadeIn), d / 2), fo = min(max(0, placement.fadeOut), d / 2)
+        let fi = min(max(0, fades.fadeIn), d / 2), fo = min(max(0, fades.fadeOut), d / 2)
         if fi > 0 { f = min(f, local / fi) }
         if fo > 0 { f = min(f, (d - local) / fo) }
-        return max(0, min(1, f)) * max(0, min(1, placement.opacity))
+        return max(0, min(1, f)) * max(0, min(1, look.transform.opacity))
+    }
+}
+
+// MARK: - Yerleştirme: kırp → sığdır → Ken Burns → dönüşüm (köşe, yakınlaştırma, döndürme, çevirme, konum)
+
+enum BrollPlace {
+    /// Yerleşmiş resim ve geometrisi (tuval uzayında, y yukarı)
+    struct Placed {
+        var image: CIImage
+        /// Kesin opak bölge (dışbükey dörtgen): kırpma yumuşaklığı ve köşe yuvarlaması kadar içeride
+        var opaque: [CGPoint]
+        /// Görünen içeriğin (sığdırılmış, kırpılmış resim; yazıda yazının kutusu) dönüşmüş hâlinin çevreleyen dikdörtgeni
+        var content: CGRect
+        /// Dönüşümün dayanak noktası: tuvalin ortası; yazıda yazının kutusunun ortası
+        var pivot: CGPoint
+    }
+
+    /// Kaynağı (yönlendirilmiş, başlangıcı 0,0) tuval uzayına yerleştirir. `title`: kaynak tuval boyutunda bir yazı,
+    /// değer yazının tuvaldeki kutusu (sığdırma yok; kırpma kutunun kesri, dönüşüm kutunun ortası çevresinde).
+    /// Dönüşümün geometrisi kimlikse resim `BrollFrame.compose` ile birebir aynıdır.
+    static func place(_ source: CIImage, canvas: CGSize, motion: BrollMotion?, u: Double, transform tr: BrollTransform,
+                      title: CGRect? = nil) -> Placed {
+        let rect = CGRect(origin: .zero, size: canvas)
+        let box = title.map { $0.intersection(rect) }.flatMap { $0.isNull || $0.isEmpty ? nil : $0 }
+        let pivot = box.map { CGPoint(x: $0.midX, y: $0.midY) } ?? CGPoint(x: rect.midX, y: rect.midY)
+        func quad(_ r: CGRect) -> [CGPoint] {
+            [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)]
+        }
+        guard tr.hasGeometry else {
+            let img = title != nil ? source : BrollFrame.compose(source, canvas: canvas, motion: motion, u: u)
+            return Placed(image: img, opaque: title != nil ? [] : quad(rect), content: box ?? rect, pivot: pivot)
+        }
+        let src = source
+        // Sığdır (ve görsellerde Ken Burns)
+        var img: CIImage
+        var bounds = rect
+        if title != nil {
+            img = src
+            bounds = box ?? rect
+        } else {
+            switch tr.fit {
+            case .fill:
+                img = BrollFrame.compose(src, canvas: canvas, motion: motion, u: u)
+            case .cover, .fit, .stretch:
+                let w = src.extent.width, h = src.extent.height
+                guard w > 0, h > 0 else { return Placed(image: .empty(), opaque: [], content: .null, pivot: pivot) }
+                var sx = canvas.width / w, sy = canvas.height / h
+                if tr.fit == .fit { let k = min(sx, sy); sx = k; sy = k }
+                if tr.fit == .cover { let k = max(sx, sy); sx = k; sy = k }
+                var m = 1.0, dx = 0.0, dy = 0.0
+                if let motion {
+                    let e = BrollFrame.ease(u)
+                    switch motion {
+                    case .zoomIn: m = 1 + 0.13 * e
+                    case .zoomOut: m = 1.13 - 0.13 * e
+                    case .panRight: m = 1.06; dx = canvas.width * 0.03 * (1 - 2 * e)
+                    case .panLeft: m = 1.06; dx = -canvas.width * 0.03 * (1 - 2 * e)
+                    case .panUp: m = 1.06; dy = canvas.height * 0.03 * (1 - 2 * e)
+                    case .panDown: m = 1.06; dy = -canvas.height * 0.03 * (1 - 2 * e)
+                    case .still: m = 1
+                    }
+                }
+                img = src.transformed(by: CGAffineTransform(translationX: -w / 2, y: -h / 2)
+                    .concatenating(CGAffineTransform(scaleX: sx * m, y: sy * m))
+                    .concatenating(CGAffineTransform(translationX: canvas.width / 2 + dx, y: canvas.height / 2 + dy)))
+                if tr.fit == .cover { img = img.cropped(to: rect) }
+                bounds = img.extent.intersection(rect)
+            }
+        }
+        // Kırp: sığdırılmış resmin görünen dikdörtgeninin kesri (y yukarı: üst = maxY). Kesilen kenar boş kalır,
+        // resim yeniden ölçeklenmez (sığdır / esnet modunda kaynağın kesriyle aynı şey)
+        var inset = 0.0
+        if tr.cropL + tr.cropR + tr.cropT + tr.cropB > 0 || tr.cropSoftness > 0 {
+            let e = bounds
+            let c = CGRect(x: e.minX + e.width * tr.cropL, y: e.minY + e.height * tr.cropB,
+                           width: e.width * (1 - tr.cropL - tr.cropR), height: e.height * (1 - tr.cropT - tr.cropB))
+            img = img.cropped(to: c)
+            if tr.cropSoftness > 0 {
+                let f = tr.cropSoftness * 0.25 * min(c.width, c.height)
+                let mask = CIImage(color: .white).cropped(to: c.insetBy(dx: f / 2, dy: f / 2))
+                    .applyingGaussianBlur(sigma: f / 4).cropped(to: c)
+                img = img.applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: mask])
+                inset += f * 1.25 + 1
+            }
+            bounds = c
+        }
+        // Köşe yuvarlama (kırpılmış, yerleştirilmiş resmin kendi kenarlarında)
+        if tr.cornerRadius > 0 {
+            let b = bounds
+            let r = tr.cornerRadius * min(b.width, b.height)
+            if let mask = CIFilter(name: "CIRoundedRectangleGenerator", parameters: [
+                "inputExtent": CIVector(cgRect: b), "inputRadius": r, "inputColor": CIColor.white])?.outputImage {
+                img = img.applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: mask])
+            }
+            inset += 0.3 * r + 1   // köşe yayı, kenardan r(1 − 1/√2) ≈ 0,29 r içeride
+        }
+        // Yakınlaştırma (eksen başına), çevirme, döndürme, konum: dayanak noktası çevresinde
+        var m = CGAffineTransform.identity
+        let sx = tr.zoom * tr.zoomX * (tr.flipH ? -1 : 1), sy = tr.zoom * tr.zoomY * (tr.flipV ? -1 : 1)
+        if sx != 1 || sy != 1 || tr.rotation != 0 || tr.position != .zero {
+            m = CGAffineTransform(translationX: -pivot.x, y: -pivot.y)
+                .concatenating(CGAffineTransform(scaleX: sx, y: sy))
+            if tr.rotation != 0 { m = m.concatenating(CGAffineTransform(rotationAngle: -tr.rotation * .pi / 180)) }
+            // Tuvalin kesri olarak toplanır: ortadaki dayanakta 4.8.0 ile aynı kayan nokta sonucu
+            m = m.concatenating(CGAffineTransform(translationX: canvas.width * (pivot.x / canvas.width + tr.position.x),
+                                                  y: canvas.height * (pivot.y / canvas.height - tr.position.y)))
+            img = img.transformed(by: m)
+        }
+        let ob = bounds.insetBy(dx: inset, dy: inset)
+        let opaque = (title != nil || ob.isNull || ob.isEmpty) ? [] : quad(ob).map { $0.applying(m) }
+        return Placed(image: img, opaque: opaque, content: bounds.applying(m), pivot: pivot)
+    }
+
+    /// Dışbükey dörtgen `r`yi (kenarda yarım piksel payla) tamamen örtüyor mu
+    static func covers(_ q: [CGPoint], _ r: CGRect) -> Bool {
+        guard q.count == 4 else { return false }
+        let t = r.insetBy(dx: -0.5, dy: -0.5)
+        let pts = [CGPoint(x: t.minX, y: t.minY), CGPoint(x: t.maxX, y: t.minY), CGPoint(x: t.maxX, y: t.maxY), CGPoint(x: t.minX, y: t.maxY)]
+        return pts.allSatisfy { pt in
+            var sign = 0.0
+            for i in 0..<4 {
+                let a = q[i], b = q[(i + 1) % 4]
+                let cr = Double((b.x - a.x) * (pt.y - a.y) - (b.y - a.y) * (pt.x - a.x))
+                if abs(cr) < 1e-9 { continue }
+                if sign == 0 { sign = cr > 0 ? 1 : -1 } else if (cr > 0 ? 1.0 : -1.0) != sign { return false }
+            }
+            return true
+        }
+    }
+
+    /// Ana parça: efektler ve saydamlık, tuvale kırpılmış, siyahın üstünde. Efekt varken parça tuvali opak
+    /// örtüyorsa önce tuvale kırpılır ve efektler "örten" kipte çalışır (hareket boş köşe göstermez); örtmüyorsa
+    /// (küçültülmüş, yuvarlak köşe ya da yumuşak kırpma tuvalin içinde) katman öğesi gibi işlenir.
+    /// Birleştirme ana parçada yok sayılır (altında yalnız siyah var).
+    static func main(_ p: Placed, look: BrollLook, canvas: CGSize, t: Double, duration: Double) -> CIImage {
+        let rect = CGRect(origin: .zero, size: canvas)
+        var img = p.image
+        let fx = look.activeEffects
+        if !fx.isEmpty {
+            let cover = covers(p.opaque, rect)
+            if cover { img = img.cropped(to: rect) }
+            img = BrollEffects.apply(fx, to: img, canvas: canvas, t: t + look.fxOffset, duration: look.fxSpan ?? duration,
+                                     cover: cover, seed: look.seed, content: cover ? nil : p.content)
+        }
+        img = img.cropped(to: rect)
+        let a = look.transform.opacity
+        if a < 0.999 {
+            img = img.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: a)])
+        }
+        return img.composited(over: CIImage(color: .black).cropped(to: rect)).cropped(to: rect)
+    }
+
+    /// Katman öğesi: efektler (içeriğin ortası çevresinde), sonra saydamlık (`alpha`)
+    static func finish(_ p: Placed, look: BrollLook, canvas: CGSize, t: Double, duration: Double, alpha: Double) -> CIImage {
+        var img = p.image
+        let fx = look.activeEffects
+        if !fx.isEmpty {
+            img = BrollEffects.apply(fx, to: img, canvas: canvas, t: t + look.fxOffset, duration: look.fxSpan ?? duration,
+                                     cover: false, seed: look.seed, content: p.content)
+        }
+        if alpha < 0.999 {
+            img = img.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha)])
+        }
+        return img
+    }
+
+    /// `top`'u `base`in üstüne birleştirir
+    static func blend(_ top: CIImage, over base: CIImage, _ mode: BrollBlend) -> CIImage {
+        let name: String
+        switch mode {
+        case .normal: return top.composited(over: base)
+        case .screen: name = "CIScreenBlendMode"
+        case .add: name = "CIAdditionCompositing"
+        case .multiply: name = "CIMultiplyBlendMode"
+        case .overlay: name = "CIOverlayBlendMode"
+        case .softLight: name = "CISoftLightBlendMode"
+        case .darken: name = "CIDarkenBlendMode"
+        case .lighten: name = "CILightenBlendMode"
+        case .difference: name = "CIDifferenceBlendMode"
+        }
+        return top.applyingFilter(name, parameters: [kCIInputBackgroundImageKey: base])
     }
 }
 
@@ -105,7 +321,10 @@ final class BrollInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
             case .video(let id): src = frame(id).map { BrollRenderer.videoImage($0, orientation: l.orientation) }
             }
             guard let src else { return CIImage(color: .black).cropped(to: rect) }
-            return BrollFrame.compose(src, canvas: canvas, motion: l.motion, u: l.progress(at: t))
+            if l.look.isPlain { return BrollFrame.compose(src, canvas: canvas, motion: l.motion, u: l.progress(at: t)) }
+            // Dönüşümlü ana parça: tuvale kırpılmış, siyahın üstünde (küçülen parçanın çevresi siyah)
+            let placed = BrollPlace.place(src, canvas: canvas, motion: l.motion, u: l.progress(at: t), transform: l.look.transform)
+            return BrollPlace.main(placed, look: l.look, canvas: canvas, t: max(0, (t - l.contentStart).seconds), duration: l.content.seconds)
         }
         let ia = layer(a)
         var base: CIImage
@@ -119,7 +338,7 @@ final class BrollInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
         }
         guard !overlays.isEmpty else { return base }
         for o in overlays {
-            if let img = overlay(o, at: t, frame: frame) { base = img.composited(over: base) }
+            if let img = overlay(o, at: t, frame: frame) { base = BrollPlace.blend(img, over: base, o.look.transform.blend) }
         }
         return base.cropped(to: rect)
     }
@@ -128,27 +347,22 @@ final class BrollInstruction: NSObject, AVVideoCompositionInstructionProtocol, @
         let alpha = o.alpha(at: t)
         guard alpha > 0.001 else { return nil }
         let rect = CGRect(origin: .zero, size: canvas)
+        let local = max(0, (t - o.start).seconds)
         var img: CIImage
+        var title: CGRect?
         switch o.source {
-        case .title(let title):
-            img = BrollTitleRenderer.image(title, canvas: canvas, t: max(0, (t - o.start).seconds), duration: o.duration.seconds)
+        case .title(let tt):
+            img = BrollTitleRenderer.image(tt, canvas: canvas, t: local, duration: o.duration.seconds)
+            title = BrollTitleRenderer.designBounds(tt, canvas: canvas)
         case .still(let url):
             guard let s = BrollRenderer.shared.still(url, canvas: canvas) else { return nil }
-            img = BrollFrame.compose(s, canvas: canvas, motion: nil, u: 0)
+            img = s
         case .video(let id):
             guard let pb = frame(id) else { return nil }
-            img = BrollFrame.compose(BrollRenderer.videoImage(pb, orientation: o.orientation), canvas: canvas, motion: nil, u: 0)
+            img = BrollRenderer.videoImage(pb, orientation: o.orientation)
         }
-        let p = o.placement
-        if abs(p.scale - 1) > 1e-6 || abs(p.center.x - 0.5) > 1e-6 || abs(p.center.y - 0.5) > 1e-6 {
-            let s = max(0.01, p.scale)
-            img = img.transformed(by: CGAffineTransform(translationX: -canvas.width / 2, y: -canvas.height / 2)
-                .concatenating(CGAffineTransform(scaleX: s, y: s))
-                .concatenating(CGAffineTransform(translationX: canvas.width * p.center.x, y: canvas.height * p.center.y)))
-        }
-        if alpha < 0.999 {
-            img = img.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha)])
-        }
+        let placed = BrollPlace.place(img, canvas: canvas, motion: nil, u: 0, transform: o.look.transform, title: title)
+        img = BrollPlace.finish(placed, look: o.look, canvas: canvas, t: local, duration: o.duration.seconds, alpha: alpha)
         return img.cropped(to: rect)
     }
 }
@@ -367,11 +581,24 @@ enum BrollMixPlan {
 enum BrollAudioFile {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cache: [String: (AVURLAsset, AVAssetTrack, CMTimeRange)] = [:]
+    /// Okunamayan dosyalar (yol → değiştirilme tarihi ve boyut): aynı dosya her kompozisyonda yeniden açılmaz
+    /// (eşzamanlı bekleme ana iş parçacığında olabilir); dosya değişirse yeniden denenir
+    nonisolated(unsafe) private static var failed: [String: String] = [:]
+    nonisolated(unsafe) private(set) static var opens = 0
+
+    private static func stamp(_ path: String) -> String {
+        let a = try? FileManager.default.attributesOfItem(atPath: path)
+        let d = (a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(d)/\((a?[.size] as? NSNumber)?.int64Value ?? -1)"
+    }
 
     static func track(_ url: URL) -> (AVAssetTrack, CMTimeRange)? {
         lock.lock(); defer { lock.unlock() }
         if let c = cache[url.path], FileManager.default.fileExists(atPath: url.path) { return (c.1, c.2) }
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let st = stamp(url.path)
+        if failed[url.path] == st { return nil }
+        opens += 1
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let sem = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var result: (AVAssetTrack, CMTimeRange)?
@@ -381,7 +608,12 @@ enum BrollAudioFile {
             sem.signal()
         }
         sem.wait()
-        guard let r = result else { return nil }
+        guard let r = result else {
+            if failed.count > 64 { failed.removeAll() }
+            failed[url.path] = st
+            return nil
+        }
+        failed[url.path] = nil
         if cache.count > 64 { cache.removeAll() }
         cache[url.path] = (asset, r.0, r.1)
         return r
@@ -487,7 +719,9 @@ extension MediaEditProject {
             }
             layers.append(BrollLayer(source: layerSource, orientation: orient,
                                      motion: clip?.isStill == true ? (clip?.motion ?? .zoomIn) : nil,
-                                     contentStart: s.contentStart, content: s.content))
+                                     contentStart: s.contentStart, content: s.content,
+                                     look: BrollLook(transform: clip?.transform ?? .identity, effects: clip?.effects ?? [],
+                                                     fx: clip?.fxTime ?? BrollFXTime(), id: seg.id)))
         }
 
         // Saat izi: her anın bir kaynak karesi olsun (görsellerde birleştirici yine çağrılır)
@@ -514,15 +748,16 @@ extension MediaEditProject {
                 for it in t.items {
                     let s = it.start, e = min(it.end, total)
                     guard e > s else { continue }
+                    let look = BrollLook(transform: it.transform, effects: it.effects, fx: it.fxTime, id: it.id)
                     let o: BrollOverlay
                     switch it.content {
                     case .title(let title):
-                        o = BrollOverlay(source: .title(title), orientation: .up, placement: BrollPlacement(fadeIn: 0, fadeOut: 0),
-                                         start: it.start, duration: it.duration)
+                        o = BrollOverlay(source: .title(title), orientation: .up, fades: BrollPlacement(fadeIn: 0, fadeOut: 0),
+                                         start: it.start, duration: it.duration, look: look)
                     case .media(let m):
                         if m.isStill {
-                            o = BrollOverlay(source: .still(m.source), orientation: .up, placement: m.placement,
-                                             start: it.start, duration: it.duration)
+                            o = BrollOverlay(source: .still(m.source), orientation: .up, fades: m.placement,
+                                             start: it.start, duration: it.duration, look: look)
                         } else {
                             guard let src = sources[m.source], let st = src.videoTrack else { continue }
                             if ct == nil { ct = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) }
@@ -531,7 +766,7 @@ extension MediaEditProject {
                             placeRange(CMTimeRange(start: m.offset, duration: e - s), of: st, trackRange: src.videoTimeRange, into: ct, at: s)
                             end = e
                             o = BrollOverlay(source: .video(ct.trackID), orientation: BrollRenderer.orientation(src.transform),
-                                             placement: m.placement, start: it.start, duration: it.duration)
+                                             fades: m.placement, start: it.start, duration: it.duration, look: look)
                         }
                     }
                     overlays.append((vi, o, e))

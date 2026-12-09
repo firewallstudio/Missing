@@ -195,9 +195,66 @@ final class BrollPreviewFrames: @unchecked Sendable {
         window.beginSheet(panel)
     }
 
+    /// Ayrı pencere (Missing Video'da: bağlanacak Dosyalar penceresi yok). `opened`: oluşturulan düzenleyici
+    @discardableResult
+    static func showStandalone(urls: [URL], opened: @escaping (FilesMediaEditorController) -> Void = { _ in }) -> NSWindow {
+        let model = FilesBrollModel(urls: urls)
+        let panel = FilesKeyPanel(contentRect: NSRect(x: 0, y: 0, width: 760, height: 520),
+                                  styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        panel.titlebarAppearsTransparent = true
+        panel.titleVisibility = .hidden
+        panel.title = L("B-roll video")
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hidesOnDeactivate = false      // başka uygulamaya geçince kaybolmasın
+        panel.isReleasedWhenClosed = false
+        panel.isMovableByWindowBackground = true
+        if FilesThemeStore.shared.theme == .missing { panel.appearance = NSAppearance(named: .darkAqua) }
+        let closer = FilesBrollStandaloneCloser(model: model)
+        panel.delegate = closer
+        FilesBrollStandaloneCloser.live.append(closer)
+        var finished = false
+        model.close = { [weak panel] in
+            guard let panel, !finished else { return }
+            finished = true
+            panel.close()
+        }
+        model.open = { project in opened(FilesMediaEditor.openBroll(project, from: nil)) }
+        panel.onReturn = { [weak model] in model?.build() }
+        panel.onEscape = { [weak model] in model?.cancel() }
+        let host = FilesDialog.makeHost(content(model: model))
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        panel.setContentSize(host.fittingSize)
+        panel.contentView = host
+        panel.center()
+        model.loadPreviews()
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        return panel
+    }
+
     /// Sayfanın içeriği (deneme düzeneği de bunu çizer)
     static func content(model: FilesBrollModel) -> some View {
         FilesThemedRoot { _ in FilesBrollView(model: model) }
+    }
+}
+
+/// Ayrı B-roll penceresinin kapatma düğmesi: Vazgeç gibi (sürüyorsa oluşturmayı da durdurur)
+@MainActor final class FilesBrollStandaloneCloser: NSObject, NSWindowDelegate {
+    static var live: [FilesBrollStandaloneCloser] = []
+    let model: FilesBrollModel
+
+    init(model: FilesBrollModel) { self.model = model }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if model.building { model.cancel() }
+        model.cancel()   // önizlemeyi durdurur, pencereyi kapatır, geçici klasörü bırakır
+        return false
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        (notification.object as? NSWindow)?.delegate = nil
+        Self.live.removeAll { $0 === self }
     }
 }
 
@@ -441,7 +498,7 @@ struct FilesBrollCard: View {
         guard let c = controller, let w = c.window else { return }
         let urls = Self.usable(c.browser.selectedURLs)
         guard urls.count >= 2 else { NSSound.beep(); return }
-        FilesBrollSheet.show(on: w, urls: urls, controller: c)
+        VideoLauncher.broll(urls, from: c, window: w)   // Missing Video'da (yoksa bu pencerenin sayfası)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {

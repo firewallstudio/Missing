@@ -174,7 +174,7 @@ import UniformTypeIdentifiers
         case .info:
             for u in urls.prefix(5) { FilesInfoWindow.show(u) }
         case .edit:
-            FilesMediaEditor.open(first, from: c, sourceFrame: c?.browser.screenFrame(of: first))
+            VideoLauncher.edit(first, from: c, sourceFrame: c?.browser.screenFrame(of: first))   // Missing Video'da (yoksa burada)
         case .showOriginal:
             if let orig = try? URL(resolvingAliasFileAt: first, options: [.withoutUI]) {
                 FilesManager.shared.reveal(orig)

@@ -227,6 +227,9 @@ final class MediaTaskBag: @unchecked Sendable {
     private var lastCoalesceKey: String?
     /// Süren dizinin başında yığına konan adımın sırası (dizi bitince bir şey değiştirmemişse silinir)
     private var coalesceEntry: Int?
+    /// Son değişiklik (işlem, geri al, yinele) yalnız dönüşüm / efekt miydi: oynatıcı yeniden kurulmadan
+    /// `applyLook(to:)` ile güncellenebilir
+    private(set) var lastChangeWasLookOnly = false
     /// Deneme düzeneği: geri alma yığınının derinliği
     var undoDepth: Int { undoStack.count }
 
@@ -498,9 +501,27 @@ final class MediaTaskBag: @unchecked Sendable {
         if mixer != s.mixer { mixer = s.mixer }
     }
 
+    /// Dönüşüm ve efektler silinmiş kopya (yalnız görünüş mü değişti sorusu için)
+    private static func shape(_ s: Snapshot) -> Snapshot {
+        var c = s
+        for i in c.segments.indices where c.segments[i].clip != nil {
+            c.segments[i].clip?.transform = .identity
+            c.segments[i].clip?.effects = []
+        }
+        for t in c.tracks.indices {
+            for k in c.tracks[t].items.indices { c.tracks[t].items[k].transform = .identity; c.tracks[t].items[k].effects = [] }
+        }
+        return c
+    }
+
+    private func noteChange(from old: Snapshot, to new: Snapshot) {
+        lastChangeWasLookOnly = broll != nil && Self.shape(old) == Self.shape(new)
+    }
+
     func undo() {
         finishCoalescing()
         guard let prev = undoStack.popLast() else { return }
+        noteChange(from: snapshot, to: prev)
         redoStack.append(snapshot)
         restore(prev)
         changed()
@@ -509,6 +530,7 @@ final class MediaTaskBag: @unchecked Sendable {
     func redo() {
         finishCoalescing()
         guard let next = redoStack.popLast() else { return }
+        noteChange(from: snapshot, to: next)
         undoStack.append(snapshot)
         restore(next)
         changed()
@@ -548,10 +570,11 @@ final class MediaTaskBag: @unchecked Sendable {
         commit(new, broll: newBroll, tracks: tracks, mixer: mixer)
     }
 
-    /// Tek geri alma adımı: parçalar, proje ayarları, katmanlar ve ses düzeyleri birlikte. Boş katmanlar atılır.
+    /// Tek geri alma adımı: parçalar, proje ayarları, katmanlar ve ses düzeyleri birlikte. Boş katmanlar atılır
+    /// (kullanıcının eklediği, `pinned` katmanlar kalır).
     func commit(_ new: [MediaSegment], broll newBroll: BrollSettings?, tracks newTracks: [BrollTrack], mixer newMixer: BrollMixer) {
         guard !new.isEmpty else { return }
-        let next = Snapshot(segments: new, broll: newBroll, tracks: newBroll == nil ? [] : newTracks.filter { !$0.items.isEmpty },
+        let next = Snapshot(segments: new, broll: newBroll, tracks: newBroll == nil ? [] : newTracks.filter { !$0.items.isEmpty || $0.pinned },
                             mixer: newMixer)
         guard next != snapshot else { return }
         // Aynı dizinin devamı: önceki hâl zaten yığında
@@ -564,6 +587,7 @@ final class MediaTaskBag: @unchecked Sendable {
         }
         lastCoalesceKey = activeCoalesceKey
         redoStack.removeAll()
+        noteChange(from: snapshot, to: next)
         restore(next)
         changed()
     }
@@ -696,6 +720,14 @@ final class MediaTaskBag: @unchecked Sendable {
         let s = min(R.width / d.width, R.height / d.height)
         m = m.concatenating(CGAffineTransform(scaleX: s, y: s))
         return m.concatenating(CGAffineTransform(translationX: (R.width - d.width * s) / 2, y: (R.height - d.height * s) / 2))
+    }
+
+    /// Yalnız dönüşüm / efekt değiştiyse (`lastChangeWasLookOnly`) oynatıcının öğesine yeni görüntü kompozisyonu
+    /// verir; izler ve sesler aynı kalır (kompozisyon aynı sırayla kurulur, iz numaraları değişmez). Öğe bu projenin
+    /// `makePlayerItem()` ile kurulmuş olmalı. Duraklatılmışken kare yeniden çizilir.
+    func applyLook(to item: AVPlayerItem) {
+        guard broll != nil, let vc = buildComposition().videoComposition else { return }
+        item.videoComposition = vc
     }
 
     /// Şimdiki hâlin oynatılabilir öğesi (oynatıcıyı arayüz kurar)

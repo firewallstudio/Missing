@@ -2,6 +2,18 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.9.0
+
+- Missing Video: the video editor and the B-roll window open as their own app, with a Dock icon and a place in ⌘Tab, so the editor no longer disappears behind other windows. Quitting it, or logging out, with unsaved changes asks about each edited video first. If it can't start, the editor opens inside Missing as before
+- Clip settings in the B-roll editor: Transform (zoom, width and height, position, rotation, flip), Cropping (four edges and softness), Composite (nine blend modes for layers, opacity) and Fit (Automatic, Fill, Fit, Stretch, rounded corners); titles get Transform and Composite. Type a value or double-click to reset; on the picture, drag to move and drag a corner to scale
+- Effects: 68 video effects in seven groups (Motion, Color, Light, Blur, Stylize, Distort, Retro), from zooms, shake and 3D tilt to VHS, old film and glitch. Add one with +, a double-click or by dragging it onto a clip, a layer item or the picture; up to six per clip, each with its amount, on/off and order
+- Titles: 174 designs in three tabs, Typography, Lower third and Logo; logo designs animate your own picture (PNG, JPEG, HEIC, PDF or SVG). Search by name and point at a card to see it move
+- Timeline: add picture and audio rows with +, delete or reorder rows from the row menu; drag the divider under the picture to make the timeline taller or shorter (double-click for automatic)
+- Film burn is now a clean, warm anamorphic light sweep
+- 28 transition sounds in four groups (whooshes, hits, risers, textures), 19 of them new; add them to an audio row from the Sound menu too. An automatic transition sound no longer changes when you add or remove other clips
+- Clip thumbnails show crop and flips; a split clip's effects carry on smoothly across the cut
+- External displays: new per-display switch, Treat as off while on another input. When you switch the display to another input from the menu bar, the Mac treats it as unplugged a couple of seconds later, so the pointer and windows stay on your other displays; Bring back in the panel, or the Mac's own input, turns it back on. It asks first when it cannot tell another screen is visible, the last display is never turned off, and displays come back when Missing quits or starts and when the switch is turned off
+
 ## 4.8.0
 
 - Layers in the B-roll editor: picture, video and title layers above the main track and audio layers below it; rows open as you add. Move, trim, split and delete items; they snap to edges and to the playhead

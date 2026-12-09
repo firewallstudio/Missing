@@ -100,7 +100,11 @@ import UniformTypeIdentifiers
     fileprivate static func closed(_ e: FilesMediaEditorController) {
         if editors[e.key] === e { editors[e.key] = nil }
         // Son B-roll düzenleyicisi kapandı: geçici çizim önbelleği ve klasörü silinir
-        if e.isBroll, !editors.values.contains(where: { $0.isBroll }) { BrollPlaceholder.cleanUp() }
+        if e.isBroll, !editors.values.contains(where: { $0.isBroll }) {
+            BrollPlaceholder.cleanUp()
+            // Yazı logolarının önbelleği (yardımcı uygulamada da süreç içinde de bu yol)
+            BrollTitleRenderer.releaseImages()
+        }
     }
 
     // MARK: Zaman yazısı
@@ -216,6 +220,15 @@ final class FilesMediaEditorWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
+    /// En küçük içerik boyu: SwiftUI barındırma görünümü kendi en küçüğünü (0) yazıyor; bunun altına inilmez
+    var floorContentSize = NSSize.zero {
+        didSet { contentMinSize = contentMinSize }
+    }
+    override var contentMinSize: NSSize {
+        get { super.contentMinSize }
+        set { super.contentMinSize = NSSize(width: max(newValue.width, floorContentSize.width), height: max(newValue.height, floorContentSize.height)) }
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, keyHandler?(event) == true { return true }
         return super.performKeyEquivalent(with: event)
@@ -296,6 +309,36 @@ final class FilesMediaTickFlag: @unchecked Sendable {
     private var rebuildScheduled = false
     /// Deneme düzeneği: oynatıcı öğesi kaç kez kuruldu
     private(set) var rebuildCount = 0
+    /// Yalnız görünüş (dönüşüm / efekt) değişince öğe yeniden kurulmaz; kaç kez yalnız görünüş verildi ve en son
+    /// işlenen düzenleme
+    private(set) var lookApplyCount = 0
+    private var handledRevision = -1
+    /// Deneme düzeneği: logo hazır bildirimiyle kaç kez yenilendi
+    private(set) var titleImageRefreshCount = 0
+
+    /// Arka planda çözülen bir yazı logosu hazır: ana iş parçacığında çizilenler yenilenir (sahnedeki çerçeve
+    /// `designBounds`'tan, zaman çizelgesi, durmuş oynatıcının karesi yalnız görünüş değişikliğiyle aynı yoldan)
+    func titleImageReady() {
+        guard !isClosed, let p = state.project, p.isBroll,
+              p.tracks.contains(where: { $0.items.contains { $0.title != nil } }) else { return }
+        titleImageRefreshCount += 1
+        updateStageTarget()
+        timeline.document.setNeedsDisplay(timeline.document.visibleRect)
+        stage.overlay.needsDisplay = true
+        if let pl = player, pl.rate == 0, let item = pl.currentItem, !rebuildScheduled {
+            p.applyLook(to: item)
+            pl.seek(to: playhead, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+    }
+    /// Yazı denetçisinin süren düzenleme dizisi: alanın adı (`BrollTitleEditKey.name`) ve geri alma anahtarı
+    var titleEditField: (id: UUID, name: String)?
+    var titleRunKey: String?
+    /// Arka planda çözülen yazı logosu hazır olunca yenileme (pencere açıkken)
+    var titleImageObserver: NSObjectProtocol?
+    /// Görünüş denetçisinin değer kutusu oturumu süreç genelinde tektir: bu pencere anahtarlığını bırakırken açık
+    /// olan bizimdir; anahtar olurken açık olan (bizim değilse) başka pencereninkidir ve bu pencerenin Esc'i ona dokunmaz
+    weak var ownLookSession: FilesLookEditSession?
+    weak var foreignLookSession: FilesLookEditSession?
 
     init(url: URL, controller: FilesWindowController?, project: MediaEditProject? = nil) {
         self.url = url
@@ -312,7 +355,7 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         window.tabbingMode = .disallowed
         // Pencere zeminden taşınmaz (düğmelere basarken kayıyordu): taşımak için başlık şeridi
         window.isMovableByWindowBackground = false
-        window.minSize = FilesMediaEditorLayout.minSize
+        window.floorContentSize = FilesMediaEditorLayout.minSize(broll: isBroll)
         window.title = isBroll ? L("B-roll video") : FileManager.default.displayName(atPath: url.path)
         if !isBroll { window.representedURL = url }
         window.delegate = self
@@ -325,12 +368,20 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         stage.icon = isBroll ? NSImage(systemSymbolName: "film.stack", accessibilityDescription: nil) : FileIcons.shared.icon(url)
         stage.onSeek = { [weak self] f in self?.seekFraction(f) }
         stage.overlay.onMove = { [weak self] id, c in self?.moveOnStage(id, to: c) }
+        wireStageLook()
         timeline.editor = self
+        if isBroll {
+            titleImageObserver = NotificationCenter.default.addObserver(forName: BrollTitleRenderer.imageReady, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.titleImageReady() }
+            }
+        }
 
         let root = FilesThemedRoot { _ in
             FilesMediaEditorView(state: self.state, editor: self)
         }
         let host = FilesDialogHostingView(rootView: AnyView(root.ignoresSafeArea()))
+        // Pencerenin boyunu biz belirleriz (en küçüğü `floorContentSize`)
+        host.sizingOptions = []
         window.contentView = host
         style()
 
@@ -410,7 +461,8 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         let screen = filesController?.window?.screen ?? NSScreen.main
         let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let d = FilesMediaEditorLayout.defaultSize
-        let size = NSSize(width: min(d.width, vf.width - 40), height: min(d.height, vf.height - 40))
+        let m = FilesMediaEditorLayout.minSize(broll: isBroll)
+        let size = NSSize(width: max(m.width, min(d.width, vf.width - 40)), height: max(m.height, min(d.height, vf.height - 40)))
         var center = NSPoint(x: vf.midX, y: vf.midY)
         if let f = filesController?.window?.frame, vf.intersects(f) { center = NSPoint(x: f.midX, y: f.midY) }
         var r = NSRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
@@ -529,7 +581,7 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         // Seçim: ana iz parçası ya da katman öğesi (ikisi aynı kimlikte tutulur)
         if let id = state.selectedID, !p.segments.contains(where: { $0.id == id }), p.item(id) == nil { state.selectedID = nil }
         if stage.renderSize != p.renderSize { stage.renderSize = p.renderSize }   // B-roll: biçim değişebilir
-        scheduleRebuild()
+        refreshPlayer(p)
         window.isDocumentEdited = p.isModified
         state.clock.time = playhead.seconds
         timeline.projectChanged()
@@ -541,6 +593,23 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         refreshStageWave()
         stage.progress = fraction(playhead)
         updateStageTarget()
+    }
+
+    /// Düzenleme oynatıcıya: yalnız görünüş (dönüşüm / efekt) değiştiyse ve öğe bir önceki düzenlemeyle kurulduysa
+    /// öğeye yeni görüntü kompozisyonu verilir (yeniden kurulmaz, ses kesilmez; duraklatılmışken kare aynı anda
+    /// yeniden istenir); yoksa yeniden kurulur. Aynı düzenleme için ikinci bildirim bir şey yapmaz
+    private func refreshPlayer(_ p: MediaEditProject) {
+        let rev = p.revision
+        guard rev != handledRevision else { return }
+        defer { handledRevision = rev }
+        if p.isBroll, p.lastChangeWasLookOnly, rev == handledRevision + 1, !rebuildScheduled,
+           let pl = player, let item = pl.currentItem {
+            p.applyLook(to: item)
+            lookApplyCount += 1
+            if pl.rate == 0 { pl.seek(to: playhead, toleranceBefore: .zero, toleranceAfter: .zero) }
+            return
+        }
+        scheduleRebuild()
     }
 
     /// Oynatıcı öğesini yeniden kur (oynatma başı ve oynuyorsa oynatma sürer). Art arda değişiklikte en çok 80 ms'de bir
@@ -893,6 +962,8 @@ final class FilesMediaTickFlag: @unchecked Sendable {
     /// Kaydetme işini başlat (deneme düzeneği de doğrudan çağırır)
     func save(_ mode: MediaSaveMode) {
         guard let p = state.project, saveTask == nil else { return }
+        // B-roll: her kayıt kipi kompozisyonu yeniden çizer; logo dosyaları o anki hâliyle kullanılsın
+        if p.isBroll { BrollTitleRenderer.refreshImageFiles() }
         if state.isPlaying { pause() }
         flushRebuild()
         if case .export = mode { state.progressTitle = L("Dışa aktarılıyor…") } else { state.progressTitle = L("Kaydediliyor…") }
@@ -949,6 +1020,7 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         state.overlay = nil
         closeConfirmed = true
         window.close()
+        if let reveal = FilesMediaEditor.revealSaved { reveal(written, self); return }   // Missing Video: Missing'e haber
         let dir = written.deletingLastPathComponent()
         if let c = filesController, c.window?.isVisible == true {
             let tab = c.tab
@@ -994,6 +1066,37 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         teardown()
     }
 
+    func windowDidResignKey(_ notification: Notification) {
+        ownLookSession = FilesLookEditSession.open.flatMap { $0.finished ? nil : $0 }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        let open = FilesLookEditSession.open.flatMap { $0.finished ? nil : $0 }
+        foreignLookSession = open === ownLookSession ? nil : open
+        refreshLogoFiles()
+    }
+
+    /// Yazı logolarının dosyaları yeniden yoklanır (yerinde değiştirilmiş dosya yeni tasarım verir); logolu yazı
+    /// varsa ekrandakiler logo hazır bildirimindeki gibi yenilenir (yeni dosya çözülünce o bildirim de gelir)
+    func refreshLogoFiles() {
+        guard isBroll, !isClosed, let p = state.project else { return }
+        BrollTitleRenderer.refreshImageFiles()
+        let logos = Set(p.tracks.flatMap { $0.items.compactMap { $0.title?.logo } })
+        guard !logos.isEmpty else { return }
+        titleImageReady()
+        // Değişmiş dosya arka planda hemen çözülsün: hazır olunca `imageReady` gelir ve yeniden yenilenir
+        for u in logos { BrollTitleRenderer.prepareImage(u) }
+    }
+
+    /// Bu pencerede açık bir görünüş değer kutusu var mı: oturum açık, başka pencereden kalma değil ve bu pencerenin
+    /// ilk yanıtlayıcısı bu pencerede yaşayan bir metin alanı / alan düzenleyicisi
+    static func lookFieldOpen(_ open: FilesLookEditSession?, foreign: FilesLookEditSession?, responder: NSResponder?,
+                              in window: NSWindow) -> Bool {
+        guard let s = open, !s.finished, s !== foreign else { return false }
+        guard let v = responder as? NSView, v is NSText || v is NSTextField, v.window === window else { return false }
+        return true
+    }
+
     private func teardown() {
         guard !isClosed else { return }
         isClosed = true
@@ -1013,6 +1116,7 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         stage.teardown()
         bag.removeAll()
         projectBag.removeAll()
+        if let o = titleImageObserver { NotificationCenter.default.removeObserver(o); titleImageObserver = nil }
         tick.target = nil
         window.keyHandler = nil
         window.delegate = nil
@@ -1044,8 +1148,14 @@ final class FilesMediaTickFlag: @unchecked Sendable {
             return false
         }
         // Metin alanı odaktaysa kısayollar yazıya gider; Return (tek satırlık alanda) ve Esc yalnız yazımı bitirir
-        switch Self.keyRoute(responder: window.firstResponder, keyCode: code, mods: mods) {
+        switch Self.keyRoute(responder: window.firstResponder, keyCode: code, mods: mods,
+                             lookFieldOpen: Self.lookFieldOpen(FilesLookEditSession.open, foreign: foreignLookSession,
+                                                               responder: window.firstResponder, in: window)) {
         case .field: return false
+        case .cancelField:
+            // Görünüş denetçisinin değer kutusu: yazılan atılır, hiçbir şey gönderilmez; Esc burada biter
+            if FilesBrollLookInspector.cancelEditing() { return true }
+            endTextEditing(); return true
         case .endEditing: endTextEditing(); return true
         case .shortcut: break
         }
@@ -1083,6 +1193,9 @@ final class FilesMediaTickFlag: @unchecked Sendable {
 enum FilesMediaEditorLayout {
     static let defaultSize = NSSize(width: 980, height: 660)
     static let minSize = NSSize(width: 720, height: 480)
+    /// B-roll: efekt kitaplığı, denetçi ve en az 240 pt sahne yan yana sığar
+    static let brollMinSize = NSSize(width: 800, height: 480)
+    static func minSize(broll: Bool) -> NSSize { broll ? brollMinSize : minSize }
     static let timelineHeight: CGFloat = 156
 
     /// Başlık şeridi (finder'da sistem başlık çubuğu var, şerit yok)
@@ -1133,7 +1246,14 @@ enum FilesMediaEditorLayout {
         layer?.addSublayer(playerLayer)
         overlay.stage = self
         addSubview(overlay)
+        // Efekt bırakma sahnenin her yerinde (katman yalnız bir öğe çerçevelendiğinde tıklanır); karar katmanda
+        registerForDraggedTypes([FilesBrollEffectsLibrary.dragType])
     }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { overlay.effectDragUpdated(sender.draggingPasteboard) }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { overlay.effectDragUpdated(sender.draggingPasteboard) }
+    override func draggingExited(_ sender: NSDraggingInfo?) { overlay.effectDragExited() }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { overlay.performEffectDrop(sender.draggingPasteboard) }
 
     required init?(coder: NSCoder) { fatalError() }
 
@@ -1274,13 +1394,16 @@ struct FilesMediaEditorView: View {
     @ObservedObject var state: FilesMediaEditorState
     let editor: FilesMediaEditorController
     @Environment(\.filesPalette) private var p
+    @ObservedObject private var prefs = FilesMediaEditorPrefs.shared
 
     var body: some View {
         GeometryReader { g in
             VStack(spacing: 0) {
                 header
-                stageArea
-                Rectangle().fill(p.divider).frame(height: 1)
+                stageArea(width: g.size.width)
+                // Sürüklenebilir ayraç: zaman çizelgesi uzar / kısalır (çift tık: otomatik)
+                FilesMediaSplitter(current: timelineHeight(total: g.size.height), avail: lowerAvail(total: g.size.height),
+                                   broll: isBrollProject, prefs: prefs)
                 Group {
                     if let project = state.project {
                         FilesMediaToolbar(state: state, project: project, editor: editor)
@@ -1307,13 +1430,25 @@ struct FilesMediaEditorView: View {
 
     /// Sıradan düzenleyicide sabit. B-roll'da satırlar kadar, ama sahneye en az yerin %40'ı (en az 150) kalır;
     /// sığmayan satırlar dikey kayar. Yalnız katman sayısıyla değişir (oynatırken sabit)
+    /// Kullanıcı ayracı sürüklediyse onun verdiği (sınırlar içinde; bkz. FilesMediaEditorLayout.clampTimeline)
     private func timelineHeight(total: CGFloat) -> CGFloat {
-        guard state.project?.isBroll == true else { return FilesMediaEditorLayout.timelineHeight }
-        let fixed = FilesMediaEditorLayout.headerHeight(p.theme) + FilesMediaToolbar.height(p.theme) + FilesBrollBar.height + 3
-        let avail = max(0, total - fixed)
+        let broll = isBrollProject
+        if let h = prefs.timelineHeight(broll: broll) {
+            return FilesMediaEditorLayout.clampTimeline(h, avail: lowerAvail(total: total), broll: broll)
+        }
+        guard broll else { return FilesMediaEditorLayout.timelineHeight }
+        let avail = lowerAvail(total: total)
         let stageMin = max(150, avail * 0.4)
         let content = max(state.timelineContentHeight, FilesMediaEditorLayout.timelineHeight)
         return max(120, min(content, avail - stageMin)).rounded()
+    }
+
+    private var isBrollProject: Bool { state.project?.isBroll == true }
+
+    /// Sahne ile alt bölümün (araç şeritleri dışında) paylaştığı yükseklik
+    private func lowerAvail(total: CGFloat) -> CGFloat {
+        let bars = FilesMediaEditorLayout.headerHeight(p.theme) + FilesMediaToolbar.height(p.theme)
+        return max(0, total - bars - (isBrollProject ? FilesBrollBar.height + 3 : 2))
     }
 
     // MARK: Zeminler
@@ -1391,8 +1526,13 @@ struct FilesMediaEditorView: View {
 
     // MARK: Sahne
 
-    private var stageArea: some View {
+    private func stageArea(width: CGFloat) -> some View {
         HStack(spacing: 0) {
+            // B-roll: efekt kitaplığı solda. Açıkça açılmış kitaplık hep kalır (önizlemeleri atılmasın); pencere
+            // ikisine yetmezse denetçi yer verir (en küçük B-roll penceresinde ikisi de sığar)
+            if let project = state.project, project.isBroll, prefs.effectsOpen {
+                FilesBrollEffectsPanel(state: state, project: project, editor: editor)
+            }
             ZStack {
                 stageBackground
                 FilesMediaStageRepresentable(view: editor.stage)
@@ -1406,7 +1546,8 @@ struct FilesMediaEditorView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             // B-roll: seçili katman öğesinin ayarları sahnenin yanında (resmi kapatmaz)
-            if let project = state.project, project.isBroll {
+            if let project = state.project, project.isBroll,
+               FilesBrollEffectsPanel.showsInspector(width: width, libraryOpen: prefs.effectsOpen) {
                 FilesBrollInspectorSlot(state: state, project: project, editor: editor)
             }
         }

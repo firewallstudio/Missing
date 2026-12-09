@@ -188,7 +188,68 @@ extension FilesMediaTimelineView {
             sp.lineWidth = 1
             sp.stroke()
         }
+        if track.kind == .video { drawLookMarks(it.effects, id: it.id, rect: r, top: r.height) }
         ctx.restoreGState()
+    }
+
+    /// Efektli parça / öğe: sağ üstte küçük "fx"; efekt bırakılacaksa vurgu. `top`: rozetin oturduğu üst şerit
+    func drawLookMarks(_ effects: [BrollEffect], id: UUID, rect r: NSRect, top: CGFloat) {
+        if !effects.isEmpty, r.width > 26 {
+            let on = effects.contains { $0.on }
+            let attr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 8.5, weight: .heavy),
+                                                       .foregroundColor: NSColor.white.withAlphaComponent(on ? 0.95 : 0.6)]
+            let text = "fx" as NSString
+            let sz = text.size(withAttributes: attr)
+            let h: CGFloat = 12
+            let bg = NSRect(x: r.maxX - sz.width - 10, y: r.minY + max(1.5, min(2, (top - h) / 2)), width: sz.width + 7, height: h)
+            (on ? p.brollInk.withAlphaComponent(0.9) : NSColor.black.withAlphaComponent(0.5)).setFill()
+            NSBezierPath(roundedRect: bg, xRadius: 3, yRadius: 3).fill()
+            text.draw(at: NSPoint(x: bg.minX + 3.5, y: bg.midY - sz.height / 2), withAttributes: attr)
+        }
+        if effectDropID == id {
+            p.nsAccent.withAlphaComponent(0.18).setFill()
+            NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).fill()
+            p.nsAccent.setStroke()
+            let hp = NSBezierPath(roundedRect: r.insetBy(dx: 1.5, dy: 1.5), xRadius: max(0, radius - 1), yRadius: max(0, radius - 1))
+            hp.lineWidth = 3
+            hp.stroke()
+        }
+    }
+
+    // MARK: Efekt bırakma
+
+    /// Efektin bırakılacağı yer: görüntü katmanındaki öğe ya da ana izdeki parça
+    func effectDropTarget(at pt: NSPoint) -> UUID? {
+        guard isBroll, pt.y > Self.rulerH else { return nil }
+        // Efekt sınırına (BrollEffects.maxPerTarget) varmış hedef almaz ve vurgulanmaz
+        let ok: (UUID) -> UUID? = { [weak self] id in self?.project?.canAddEffect(to: id) == true ? id : nil }
+        if let (li, _) = itemHit(pt) { return li.track.kind == .video ? ok(li.item.id) : nil }
+        guard let r = row(at: pt.y), r.kind == .main, let s = segment(at: pt.x), s.segment.clip != nil else { return nil }
+        let rr = rowRect(r)
+        return pt.y >= rr.minY && pt.y <= rr.maxY ? ok(s.id) : nil
+    }
+
+    /// Sürüklenirken (deneme düzeneği de çağırır). true: bırakılabilir
+    @discardableResult
+    func effectDragUpdated(_ k: BrollEffectKind, at pt: NSPoint) -> Bool {
+        guard editor?.state.overlay == nil else { clearEffectDrop(); return false }
+        let id = effectDropTarget(at: pt)
+        if id != effectDropID { effectDropID = id; setNeedsDisplay(visibleRect) }
+        return id != nil
+    }
+
+    @discardableResult
+    func performEffectDrop(_ k: BrollEffectKind, at pt: NSPoint) -> Bool {
+        let id = effectDropID ?? effectDropTarget(at: pt)
+        clearEffectDrop()
+        guard let id, let ed = editor else { return false }
+        return ed.addEffect(k, to: id)
+    }
+
+    func clearEffectDrop() {
+        guard effectDropID != nil else { return }
+        effectDropID = nil
+        setNeedsDisplay(visibleRect)
     }
 
     private func itemStroke(_ it: BrollTrackItem, _ t: BrollTrack) -> NSColor {
@@ -612,6 +673,9 @@ extension FilesMediaTimelineView {
             if pr.itemSlipLimits(id) != nil {
                 items.append(.init(L("Kaydırma aracı"), FilesMediaEditor.slipSymbol, ed.state.tool == .slip) { ed.setTool(ed.state.tool == .slip ? .select : .slip) })
             }
+            if !li.item.effects.isEmpty {
+                items.append(.init(L("Efektleri kaldır"), "wand.and.stars", false) { ed.removeAllEffects(id) })
+            }
             items.append(.separator)
             items.append(.init(L("Sil"), "trash", false) { ed.deleteItem(id) })   // tıklanan öğe (seçili aralık değil)
         } else if !isBroll || (row(at: pt.y)?.kind == .main), let s = segment(at: pt.x),
@@ -623,6 +687,9 @@ extension FilesMediaTimelineView {
             }
             if pr.isBroll, s.segment.clip?.isStill == false {
                 items.append(.init(L("Tam uzunluk"), "arrow.left.and.right", false) { pr.useFullSource(s.id) })
+            }
+            if pr.isBroll, s.segment.clip?.effects.isEmpty == false {
+                items.append(.init(L("Efektleri kaldır"), "wand.and.stars", false) { ed.removeAllEffects(s.id) })
             }
             items.append(.separator)
             // Tıklanan parça silinir (seçili aralık değil)

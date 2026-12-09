@@ -217,6 +217,7 @@ struct SwitchObservation: Equatable {
             p.inputs.append(o)
         }
         p.volume = old.volume
+        p.parkOnOtherInput = old.parkOnOtherInput
         if old.triedMethods.contains(old.method), old.method != .standard60 {
             p.method = old.method
         }
@@ -239,6 +240,8 @@ struct SwitchObservation: Equatable {
     }
 
     func forget(_ key: MonitorKey) {
+        monitors?.unpark(key: key)
+        monitors?.forgetTrust(key)
         profiles[key.string] = nil
         flows[key.string] = nil
         switchToken[key.string] = nil
@@ -269,6 +272,12 @@ struct SwitchObservation: Equatable {
     /// Ses kaydırıcısı: otomatik / hep göster / gösterme
     func setVolumeMode(_ key: MonitorKey, _ mode: MonitorVolumeMode) {
         update(key) { $0.volume = mode }
+    }
+
+    /// "Başka girişteyken kapalı say". Kapatılınca kapalı sayılan ekran hemen geri açılır (giriş değiştirilmez).
+    func setParkOnOtherInput(_ key: MonitorKey, _ on: Bool) {
+        update(key) { $0.parkOnOtherInput = on }
+        if !on { monitors?.unpark(key: key) }
     }
 
     /// "Bu Mac bu girişte": etiketi elle taşı
@@ -449,16 +458,45 @@ struct SwitchObservation: Equatable {
 
     // MARK: Menü paneli
 
-    /// Panelden seçim: onaysız, hemen gönderilir; birkaç saniye sonra okunur
+    /// Son panel seçimi, ekran başına (arada başka seçim yapılırsa önceki seçimin "kapalı say"ı iptal olur)
+    private var selectToken: [CGDirectDisplayID: UUID] = [:]
+
+    /// Panelden seçim: onaysız, hemen gönderilir; birkaç saniye sonra okunur.
+    /// "Kapalı say" açıksa ve Bu Mac dışında bir giriş seçildiyse: doğrulama süresi kadar beklenir, giriş okunur,
+    /// monitör Bu Mac'in girişinde kalmadıysa ekran kapalı sayılır (Monitors.parkAfterSwitch başka denetimleri de yapar).
+    /// "Dene" bunu yapmaz: onun sorusu Ayarlar'da yanıtlanabilir kalmalı ve deneme sadece girişi sınar.
     func select(_ d: Monitors.Display, value: Int) {
         guard let p = profile(for: d.key), p.inputs.contains(where: { $0.value == value }), d.ddc, let monitors else { return }
-        monitors.sendInput(p.method.command(for: value), to: d.id)
-        monitors.noteInput(value, for: d.id)
-        let key = d.key
-        after(afterSelectDelay) { [weak self] in
+        // Hedef ekran kimliğiyle izlenir (aynı modelden iki monitör karışmasın)
+        let id = d.id
+        // Kapalı sayılan monitörde Bu Mac'in girişi: geri getir (önce ekran açılır)
+        if monitors.isParked(id) {
+            if value == p.macInput { monitors.bringBack(id) }
+            return
+        }
+        monitors.sendInput(p.method.command(for: value), to: id)
+        monitors.noteInput(value, for: id)
+        let token = UUID()
+        selectToken[id] = token
+        var wantsPark = p.parkOnOtherInput && p.macInput != nil && value != p.macInput && monitors.canPark
+        // Aynı modelden iki monitör ayırt edilemez: girişi değişir ama kapalı sayılmaz (parkAfterSwitch yine denetler)
+        if wantsPark, !monitors.identityUnique(d) {
+            monitors.noteRefusal(id, .notUnique)
+            wantsPark = false
+        }
+        let parkAfter = wantsPark
+        after(parkAfter ? verifyDelay : afterSelectDelay) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, let d = self.display(key) else { return }
-                self.monitors?.readInput(d.id) { _ in }
+                guard let self, let monitors = self.monitors, monitors.displays.contains(where: { $0.id == id }) else { return }
+                guard parkAfter, self.selectToken[id] == token else {
+                    monitors.readInput(id) { _ in }
+                    return
+                }
+                monitors.readInput(id, fresh: true) { [weak self] read in
+                    guard let self, self.selectToken[id] == token else { return }
+                    self.selectToken[id] = nil
+                    self.monitors?.parkAfterSwitch(id: id, target: value, read: read)
+                }
             }
         }
     }

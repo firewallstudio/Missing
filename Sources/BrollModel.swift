@@ -312,6 +312,75 @@ struct BrollClip: Equatable {
     var motion: BrollMotion = .zoomIn
     /// Sonraki parçaya geçiş (son parçada kullanılmaz)
     var transition: BrollTransition = .cut
+    /// Dönüşüm, kırpma, birleştirme (kimlik: 4.8.0 ile aynı çizim)
+    var transform = BrollTransform.identity
+    /// Efektler, sırayla
+    var effects: [BrollEffect] = []
+    /// Efekt saati (bölünen parçanın yarıları birlikte bölünmemiş parça gibi çizilsin)
+    var fxTime = BrollFXTime()
+}
+
+/// Efektlerin zamanı ve rastgeleliği. Bölmede iki yarıya da yazılır: ikinci yarı ilkinin bittiği efekt anından
+/// devam eder, ikisi de aynı tohumu ve özgün uzunluğu (süreye göre ilerleyen efektler için) kullanır.
+/// Kimlik (`offset` 0, `span` ve `seed` nil): öğenin kendi başı, kendi uzunluğu, kendi kimliğinden tohum.
+struct BrollFXTime: Equatable {
+    /// Bu parçanın başında efekt saati (sn)
+    var offset = 0.0
+    /// Efektlerin süresi (sn); nil: parçanın kendi uzunluğu
+    var span: Double?
+    /// Efektlerin tohumu; nil: parçanın kimliğinden
+    var seed: UInt64?
+}
+
+// MARK: Dönüşüm (DaVinci denetçisi: Transform + Cropping + Composite)
+
+/// Kaynağın tuvale sığdırılışı. fill: 4.8.0 kuralı (varsayılan, "Otomatik": kaplar; oranı çok farklıysa bulanık
+/// zeminde sığdırır); cover: tuvali tamamen kaplar, taşan kırpılır (bulanık zemin yok); fit: tamamı görünür,
+/// çevresi boş; stretch: tuvale gerer
+enum BrollFit: String, Equatable, CaseIterable { case fill, cover, fit, stretch }
+enum BrollBlend: String, Equatable, CaseIterable { case normal, screen, add, multiply, overlay, softLight, darken, lighten, difference }
+
+/// Kimlik = 4.8.0 çizimiyle aynı
+struct BrollTransform: Equatable {
+    var zoom = 1.0                       // uniform, 0.1…5
+    var zoomX = 1.0, zoomY = 1.0         // extra per-axis factor ("width"/"height"), 0.1…5; both 1 = linked
+    var position = CGPoint.zero          // offset in canvas fractions, +x right, +y down, −1…1
+    var rotation = 0.0                   // degrees, −180…180, clockwise positive
+    var flipH = false, flipV = false
+    // Crop: fraction of the fitted, visible picture (after fit and Ken Burns, before zoom / rotation; titles: of the
+    // title's own content box). The cut edge stays empty; the picture is not rescaled. 0…0.9 (L+R ≤ 0.95, T+B ≤ 0.95)
+    var cropL = 0.0, cropR = 0.0, cropT = 0.0, cropB = 0.0
+    var cropSoftness = 0.0               // 0…1 feathered crop edge
+    var opacity = 1.0                    // 0…1
+    var blend = BrollBlend.normal
+    var fit = BrollFit.fill              // how the source is fitted before zoom
+    var cornerRadius = 0.0               // 0…0.5 of the shorter side
+    static let identity = BrollTransform()
+    var isIdentity: Bool { self == .identity }
+
+    /// Sınırlara çekilmiş kopya
+    var clamped: BrollTransform {
+        func c(_ v: Double, _ lo: Double, _ hi: Double, _ d: Double) -> Double { v.isFinite ? max(lo, min(hi, v)) : d }
+        var t = self
+        t.zoom = c(zoom, 0.1, 5, 1); t.zoomX = c(zoomX, 0.1, 5, 1); t.zoomY = c(zoomY, 0.1, 5, 1)
+        t.position = CGPoint(x: c(Double(position.x), -1, 1, 0), y: c(Double(position.y), -1, 1, 0))
+        var r = c(rotation, -1e6, 1e6, 0).truncatingRemainder(dividingBy: 360)
+        if r > 180 { r -= 360 } else if r < -180 { r += 360 }
+        t.rotation = r
+        t.cropL = c(cropL, 0, 0.9, 0); t.cropR = c(cropR, 0, 0.9, 0); t.cropT = c(cropT, 0, 0.9, 0); t.cropB = c(cropB, 0, 0.9, 0)
+        if t.cropL + t.cropR > 0.95 { let k = 0.95 / (t.cropL + t.cropR); t.cropL *= k; t.cropR *= k }
+        if t.cropT + t.cropB > 0.95 { let k = 0.95 / (t.cropT + t.cropB); t.cropT *= k; t.cropB *= k }
+        t.cropSoftness = c(cropSoftness, 0, 1, 0)
+        t.opacity = c(opacity, 0, 1, 1)
+        t.cornerRadius = c(cornerRadius, 0, 0.5, 0)
+        return t
+    }
+    /// Kırpma, sığdırma, yakınlaştırma, döndürme, çevirme, konum ya da köşe değişmiş mi (saydamlık ve birleştirme hariç)
+    var hasGeometry: Bool {
+        var g = self
+        g.opacity = 1; g.blend = .normal
+        return !g.isIdentity
+    }
 }
 
 // MARK: Zaman eşlemesi (hız)

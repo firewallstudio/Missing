@@ -278,6 +278,8 @@ enum ShortcutCatalog {
                 ShortcutEntry("mv.slipTool", ["Y"], L("Kaydırma aracı"), L("Parça yerinde ve aynı uzunlukta kalır; sürükleyince videonun hangi kısmı görünecekse o kayar."), .slide("arrow.left.and.right", 1, 0)),
                 ShortcutEntry("mv.slip", ["⌥", "sf:hand.draw"], L("Hemen kaydır"), L("Seçim aracındayken parçayı ya da katman öğesini ⌥ ile sürükle."), .slide("arrow.left.and.right", -1, 0)),
                 ShortcutEntry("mv.layer", ["sf:hand.draw"], L("Katman öğesini taşı"), L("Başka katmana da olur; en üstteki ya da en alttaki satırın ötesine bırakınca yeni katman açılır. Kenarından sürükle: kırp."), .slide("square.stack", 0, -1)),
+                ShortcutEntry("mv.fxDrag", ["sf:hand.draw"], L("Efekt ekle"), L("Efekt kitaplığındaki kartı bir parçanın, katman öğesinin ya da sahnenin üstüne sürükle."), .slide("wand.and.stars", 0, 1)),
+                ShortcutEntry("mv.timelineHeight", ["sf:hand.draw"], L("Zaman çizelgesinin yüksekliği"), L("Sahnenin altındaki ayracı yukarı ya da aşağı sürükle; çift tık otomatik yüksekliğe döndürür."), .slide("arrow.up.and.down", 0, -1)),
                 ShortcutEntry("mv.zoom", ["⌘", "+", "/", "⌘", "-"], L("Zaman çizelgesini yakınlaştır"), L("Trackpad'de iki parmakla da olur."), .pulse("plus.magnifyingglass")),
                 ShortcutEntry("mv.undo", ["⌘", "Z", "/", "⇧", "⌘", "Z"], L("Geri al / Yinele"), "", .spin("arrow.uturn.backward")),
                 ShortcutEntry("mv.save", ["⌘", "S"], L("Kaydet"), "", .pop("square.and.arrow.down")),

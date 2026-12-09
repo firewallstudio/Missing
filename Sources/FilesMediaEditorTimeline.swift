@@ -193,6 +193,7 @@ enum FilesMediaTool: Equatable { case select, slip }
     private(set) var contentHeight: CGFloat = 0
     /// B-roll: satırların dikey kayması
     private(set) var vScroll: CGFloat = 0
+    private var lastRowsHeight: CGFloat = 0
     weak var header: FilesBrollTimelineHeader?
 
     // Sürükleme
@@ -241,6 +242,8 @@ enum FilesMediaTool: Equatable { case select, slip }
         let time: Double
     }
     var dropTarget: DropTarget?
+    /// Efekt kitaplığından sürüklenen efektin bırakılacağı ana parça ya da öğe (vurgulanır)
+    var effectDropID: UUID?
     var reorderX: CGFloat = 0
     /// Sırası değişecek / bırakılacak dosyanın ekleneceği sınır (0…parça sayısı)
     private(set) var insertionIndex: Int?
@@ -259,8 +262,33 @@ enum FilesMediaTool: Equatable { case select, slip }
         let rev: Int
         let source: URL?
         let height: CGFloat
+        /// B-roll ana parçası: o parçanın kendi karesi ve görünüşü (`clipThumbnail`); `group` önbellek kümesi
+        var clip: UUID? = nil
+        var group: String? = nil
     }
     private var queue: [ThumbRequest] = []
+    /// B-roll ana parçalarının döşemeleri: küme (parça, görünüş, biçim) → anahtarlar. Ulaşılamayan kümeler atılır
+    private var clipThumbGroups: [String: Set<String>] = [:]
+    /// Döşemenin (parça, konum) en son çizilebilen anahtarı: görünüş değişirken yenisi gelene dek eskisi çizilir
+    private var clipThumbFallback: [String: String] = [:]
+    /// Kırpma kaydırıcısı sürüklenirken döşemeler yeniden istenmez (bırakınca istenir)
+    var deferLookThumbs = false { didSet { if !deferLookThumbs && oldValue { purgeClipThumbs(); setNeedsDisplay(visibleRect) } } }
+    private var deferLookThumbsEnd: DispatchWorkItem?
+
+    /// Kırpma sürüklenirken: döşemeler bırakılınca (ya da 0,5 sn değişiklik gelmezse) yenilenir
+    func deferLookThumbsWhileEditing() {
+        deferLookThumbs = true
+        deferLookThumbsEnd?.cancel()
+        let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.deferLookThumbs = false } }
+        deferLookThumbsEnd = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
+    }
+
+    func endLookThumbsDeferral() {
+        deferLookThumbsEnd?.cancel()
+        deferLookThumbsEnd = nil
+        deferLookThumbs = false
+    }
     private var inFlight = Set<String>()
     private var workers = 0
     private var tasks: [UUID: Task<Void, Never>] = [:]
@@ -282,7 +310,7 @@ enum FilesMediaTool: Equatable { case select, slip }
     override init(frame: NSRect) {
         super.init(frame: frame)
         thumbs.countLimit = 600
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes([.fileURL, FilesBrollEffectsLibrary.dragType])
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -378,6 +406,12 @@ enum FilesMediaTool: Equatable { case select, slip }
         rows = out
         contentHeight = y - M.gap + M.bottom
         vScroll = max(0, min(vScroll, maxVScroll))
+        // Yükseklik küçüldüyse (ayraç) ana iz görünür kalsın
+        let vh = visibleHeight
+        if vh < lastRowsHeight, let main = out.first(where: { $0.kind == .main }), main.y + main.h - vScroll > vh {
+            vScroll = max(0, min(maxVScroll, main.y + main.h + M.bottom - vh))
+        }
+        lastRowsHeight = vh
     }
 
     /// İçerik yüksekliği: satırların hepsi görünsün diye gereken (sıradan projede 0)
@@ -421,6 +455,7 @@ enum FilesMediaTool: Equatable { case select, slip }
         dropTarget = nil
         dragWidth = 0
         relayout(keep: true)
+        purgeClipThumbs()
     }
 
     func cancelDragForExternalChange() {
@@ -546,6 +581,8 @@ enum FilesMediaTool: Equatable { case select, slip }
         queue.removeAll()
         inFlight.removeAll()
         thumbs.removeAllObjects()
+        clipThumbGroups.removeAll()
+        clipThumbFallback.removeAll()
         wave = []
         peaks = [:]
         project = nil
@@ -558,9 +595,43 @@ enum FilesMediaTool: Equatable { case select, slip }
         "\(s.source.path)|\(Int((sourceSeconds * 20).rounded()))"
     }
 
+    /// B-roll ana parçasının döşeme kümesi: kimlik, kırpma / çevirme anahtarı ve zamanlamayı belirleyenler
+    func clipThumbGroup(_ s: Seg) -> String {
+        guard let p = project else { return "" }
+        let r = s.segment.range
+        let inT = p.spans.indices.contains(s.index) ? p.spans[s.index].inT.seconds : 0
+        let speed = s.segment.clip.map { "\($0.speed)" } ?? ""
+        return "c|\(s.id)|\(p.thumbnailLookKey(s.id))|\(Int((r.start.seconds * 600).rounded()))|\(Int((r.duration.seconds * 600).rounded()))|\(Int((inT * 600).rounded()))|\(speed)"
+    }
+
+    /// Ulaşılamayan kümelerin döşemelerini at (parça silindi, görünüşü ya da zamanlaması değişti). Görünüş
+    /// değişirken (sürükleme) atılmaz; yedek olarak çizilenler kalır
+    func purgeClipThumbs() {
+        guard !deferLookThumbs, let p = project, p.isBroll else { return }
+        let valid = Set(segs.map { clipThumbGroup($0) })
+        let ids = Set(p.segments.map { $0.id.uuidString })
+        clipThumbFallback = clipThumbFallback.filter { ids.contains(String($0.key.split(separator: "|").first ?? "")) }
+        let keep = Set(clipThumbFallback.values)
+        for (g, keys) in clipThumbGroups where !valid.contains(g) {
+            let left = keys.filter { keep.contains($0) }
+            for k in keys where !keep.contains(k) { thumbs.removeObject(forKey: k as NSString) }
+            clipThumbGroups[g] = left.isEmpty ? nil : left
+        }
+    }
+
+    /// Deneme düzeneği: önbellekteki ana parça döşemesi sayısı
+    var clipThumbCount: Int { clipThumbGroups.values.reduce(0) { $0 + $1.count } }
+
     /// Kaynak dosyadan alınan küçük resmin anahtarı (kaydırma önizlemesi ve katman öğeleri)
     func sourceThumbKey(_ url: URL, seconds: Double, height: CGFloat) -> String {
         "src|\(Int(height))|\(url.path)|\(Int((seconds * 20).rounded()))"
+    }
+
+    private func requestClipThumb(key: String, group: String, clip: UUID, time: Double, x: CGFloat) {
+        guard !closed, !inFlight.contains(key), let p = project else { return }
+        inFlight.insert(key)
+        queue.append(ThumbRequest(key: key, time: time, x: x, rev: p.revision, source: nil, height: thumbHeight, clip: clip, group: group))
+        pump()
     }
 
     private func requestThumb(key: String, time: Double, x: CGFloat) {
@@ -585,14 +656,17 @@ enum FilesMediaTool: Equatable { case select, slip }
         while workers < 2, let r = queue.popLast() {
             let vr = visibleRect.insetBy(dx: -max(tileWidth, 80), dy: 0)
             // Kaynaktan alınanlar düzenlemeden bağımsızdır
-            guard r.source != nil || r.rev == p.revision, r.x >= vr.minX, r.x <= vr.maxX else { inFlight.remove(r.key); continue }
+            let current = r.source != nil || r.rev == p.revision || (r.clip.map { c in p.segments.contains { $0.id == c } } ?? false)
+            guard current, r.x >= vr.minX, r.x <= vr.maxX else { inFlight.remove(r.key); continue }
             workers += 1
             thumbRequests += 1
             let id = UUID()
             let h = max(24, r.height * scale)
             tasks[id] = Task { [weak self, weak p] in
                 let img: CGImage?
-                if let u = r.source {
+                if let c = r.clip {
+                    img = await p?.clipThumbnail(c, at: CMTime(seconds: r.time, preferredTimescale: 6000), maxHeight: h)
+                } else if let u = r.source {
                     img = await p?.sourceThumbnail(u, at: CMTime(seconds: r.time, preferredTimescale: 6000), maxHeight: h)
                 } else {
                     img = await p?.thumbnail(at: CMTime(seconds: r.time, preferredTimescale: 600), maxHeight: h)
@@ -602,9 +676,16 @@ enum FilesMediaTool: Equatable { case select, slip }
                 self.workers -= 1
                 guard !self.closed else { return }
                 self.inFlight.remove(r.key)
-                if let img { self.thumbs.setObject(FilesMediaThumb(img), forKey: r.key as NSString) }
+                if let img {
+                    self.thumbs.setObject(FilesMediaThumb(img), forKey: r.key as NSString)
+                    if let g = r.group { self.clipThumbGroups[g, default: []].insert(r.key) }
+                }
                 self.setNeedsDisplay(self.visibleRect)
                 self.pump()
+                // Yeni görünüşün döşemeleri geldi: yedek olarak tutulan eskiler (çizildikten sonra) atılır
+                if r.group != nil, self.workers == 0, self.queue.isEmpty {
+                    DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.purgeClipThumbs() } }
+                }
             }
         }
         if queue.count > 96 {
@@ -831,6 +912,7 @@ enum FilesMediaTool: Equatable { case select, slip }
             sp.lineWidth = 1
             sp.stroke()
         }
+        if isBroll, let clip = s.segment.clip { drawLookMarks(clip.effects, id: s.id, rect: r, top: Self.stripH) }
     }
 
     private func drawStripLabel(_ s: Seg, _ strip: NSRect) {
@@ -869,6 +951,8 @@ enum FilesMediaTool: Equatable { case select, slip }
         // Kaydırılan parça: döşemeler kaynaktan, kaymış zamanla
         let slip = slipPreview.flatMap { $0.id == s.id ? $0.delta : nil }
         let k = sourcePerTimeline(s)
+        // B-roll: parçanın kendi karesi ve kırpma / çevirmesi (geçiş örtüşmesinde de); sıradan projede kaynaktan
+        let group: String? = isBroll && s.segment.clip != nil ? clipThumbGroup(s) : nil
         while true {
             let tx = r.minX + CGFloat(i) * tw
             if tx >= hi { break }
@@ -881,16 +965,27 @@ enum FilesMediaTool: Equatable { case select, slip }
                 if thumbs.object(forKey: key as NSString) == nil {
                     requestSourceThumb(key: key, url: s.segment.source, seconds: srcT, x: tx, height: height)
                 }
+            } else if let g = group {
+                key = g + "|\(Int((off * 20).rounded()))"
             } else {
                 let src = s.segment.range.start.seconds + off
                 key = thumbKey(s.segment, sourceSeconds: src)
             }
+            let base = "\(s.id.uuidString)|\(Int((off * 20).rounded()))"
             if let th = thumbs.object(forKey: key as NSString), let ctx {
                 drawImage(th.image, in: tile, ctx: ctx)
+                if group != nil, slip == nil { clipThumbFallback[base] = key }
+            } else if group != nil, slip == nil, let fk = clipThumbFallback[base], let th = thumbs.object(forKey: fk as NSString), let ctx {
+                // Görünüş değişti: yenisi gelene dek (sürüklerken bırakılana dek) eskisi
+                drawImage(th.image, in: tile, ctx: ctx)
+                if !deferLookThumbs, let g = group { requestClipThumb(key: key, group: g, clip: s.id, time: s.start + off, x: tx) }
             } else {
                 placeholder.setFill()
                 tile.insetBy(dx: 0.5, dy: 0).fill()
-                if slip == nil { requestThumb(key: key, time: s.start + off, x: tx) }
+                if slip == nil {
+                    if let g = group { if !deferLookThumbs { requestClipThumb(key: key, group: g, clip: s.id, time: s.start + off, x: tx) } }
+                    else { requestThumb(key: key, time: s.start + off, x: tx) }
+                }
             }
             i += 1
         }
@@ -1416,6 +1511,7 @@ enum FilesMediaTool: Equatable { case select, slip }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         let pt = convert(sender.draggingLocation, from: nil)
+        if let k = FilesMediaStageOverlay.effectKind(sender.draggingPasteboard) { return effectDragUpdated(k, at: pt) ? .copy : [] }
         let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         return dragUpdated(urls: urls, at: pt) ? .copy : []
     }
@@ -1448,10 +1544,12 @@ enum FilesMediaTool: Equatable { case select, slip }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
         clearDrop()
+        clearEffectDrop()
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let pt = convert(sender.draggingLocation, from: nil)
+        if let k = FilesMediaStageOverlay.effectKind(sender.draggingPasteboard) { return performEffectDrop(k, at: pt) }
         let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         return performDrop(urls: urls, at: pt)
     }

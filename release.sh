@@ -66,6 +66,17 @@ B="Missing.app/Contents/Resources/mole-bridge"
 [[ -f "$B/check-paths.sh" && -x "$B/no-admin/sudo" ]] || fail "Pakette Mole köprüsü eksik ($B/check-paths.sh, no-admin/sudo çalıştırılabilir olmalı)."
 echo "✔ Mole gömülü ($(sed -n 's/^tag=//p' "$MOLE/VERSION"))"
 
+# Missing Video (düzenleyici ayrı program): yerinde, sürümü aynı, iki mimarili, kendi kimliği ve aynı sertifikayla imzalı
+H="Missing.app/Contents/Helpers/Missing Video.app"
+HID="com.firewallstudio.audiotab.video"
+[[ -x "$H/Contents/MacOS/Missing Video" && -f "$H/Contents/Resources/VideoAppIcon.icns" ]] || fail "Pakette Missing Video yok ya da eksik ($H)."
+[[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$H/Contents/Info.plist")" == "$HID" ]] || fail "Missing Video'nun kimliği $HID değil."
+[[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$H/Contents/Info.plist")" == "$VERSION" ]] || fail "Missing Video'nun sürümü $VERSION değil."
+ARCHS="$(lipo -archs "$H/Contents/MacOS/Missing Video" 2>/dev/null || true)"
+[[ " $ARCHS " == *" arm64 "* && " $ARCHS " == *" x86_64 "* ]] || fail "Missing Video iki mimarili değil ($ARCHS)."
+codesign --verify --strict -R "=identifier \"$HID\" and ${REQ#*and }" "$H" || fail "Missing Video'nun imzası geçersiz ya da başka sertifikayla."
+echo "✔ Missing Video gömülü"
+
 # Temiz zip: ._ / __MACOSX olmasın (düz unzip ile açınca imza bozulmasın)
 rm -f Missing.zip
 xattr -cr Missing.app

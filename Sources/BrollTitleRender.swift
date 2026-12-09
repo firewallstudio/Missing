@@ -121,11 +121,24 @@ func titleNoise(_ a: Int, _ b: Int) -> CGFloat {
 
 // MARK: - Önbellek
 
+/// Katalogda olmayan tasarım (ör. kaldırılmış paket): hiçbir şey çizilmez
+final class EmptyTitleDesign: TitleDesign {
+    var bounds: CGRect { .null }
+    func timing(_ d: Double) -> (inT: Double, outT: Double) { (0.1, 0.1) }
+    func frame(_ c: TitleClock) -> CIImage { .empty() }
+}
+
 protocol TitleDesign: AnyObject {
     /// Durgun hâldeki kapsam (yerel koordinat, dayanak (0, 0))
     var bounds: CGRect { get }
     func timing(_ d: Double) -> (inT: Double, outT: Double)
     func frame(_ c: TitleClock) -> CIImage
+    /// Tuttuğu bitmap'lerin yaklaşık baytı (önbellek bütçesi için)
+    var cost: Int { get }
+}
+
+extension TitleDesign {
+    var cost: Int { 1_048_576 }
 }
 
 final class TitleDesignCache: @unchecked Sendable {
@@ -134,30 +147,89 @@ final class TitleDesignCache: @unchecked Sendable {
     private var store: [Key: TitleDesign] = [:]
     private var order: [Key] = []
     private let limit = 40
+    /// Önbellekteki tasarımların bitmap bütçesi
+    private let budget = 24 * 1_048_576
+    private var total = 0
 
     private struct Key: Hashable {
         let title: BrollTitle
+        /// Görsel dosyasının kimliği (yol + tarih + boy): yerinde değiştirilen dosya yeni tasarım verir
+        let file: String?
         let w: CGFloat, h: CGFloat
     }
 
     func design(_ title: BrollTitle, canvas: CGSize) -> TitleDesign {
         var t = title
         t.center = .zero
-        let k = Key(title: t, w: canvas.width.rounded(), h: canvas.height.rounded())
-        lock.lock(); defer { lock.unlock() }
-        if let d = store[k] {
+        let file = title.logo.map { KitImages.fileKey($0) }
+        let k = Key(title: t, file: file, w: canvas.width.rounded(), h: canvas.height.rounded())
+        let main = Thread.isMainThread
+        // Kurulmuş tasarım görsele hiç dokunmadan döner. Yer tutucuyla kurulmuş olan yalnız ana iş parçacığına ve
+        // yalnız görsel hâlâ hazır değilken verilir; arka plan (çizim, dışa aktarma) gerçek görselle kurar
+        func cached() -> TitleDesign? {
+            guard let d = store[k] else { return nil }
+            if (d as? KitTitleDesign)?.placeholder == true, let f = file, !KitImages.isUnreadable(f) {
+                if !main || KitImages.isReady(f) { return nil }
+            }
             if let i = order.firstIndex(of: k), i != order.count - 1 { order.remove(at: i); order.append(k) }
             return d
         }
+        lock.lock()
+        if let d = cached() { lock.unlock(); return d }
+        lock.unlock()
+        // Arka planda: görsel kilidin dışında çözülür ve kurulum bitene dek bellekte tutulur; ana iş parçacığı hiç çözmez
+        let held = main ? nil : title.logo.map { KitImages.hold($0) }
+        defer { if let h = held { KitImages.unhold(h) } }
+        lock.lock(); defer { lock.unlock() }
+        if let d = cached() { return d }
+        if let old = store.removeValue(forKey: k) { total -= old.cost; order.removeAll { $0 == k } }
         let d = Self.make(TitleEnv(title, canvas: CGSize(width: k.w, height: k.h)))
         store[k] = d
         order.append(k)
-        while order.count > limit { store[order.removeFirst()] = nil }
+        total += d.cost
+        while order.count > 1 && (order.count > limit || total > budget) {
+            if let old = store.removeValue(forKey: order.removeFirst()) { total -= old.cost }
+        }
         return d
     }
 
+    /// Bu görselin yer tutucusuyla kurulmuş tasarımları bırak (görsel hazır olunca)
+    func drop(logo: URL) {
+        lock.lock(); defer { lock.unlock() }
+        order.removeAll { k in
+            guard k.title.logo == logo, (store[k] as? KitTitleDesign)?.placeholder == true else { return false }
+            if let old = store.removeValue(forKey: k) { total -= old.cost }
+            return true
+        }
+    }
+
+    /// Görselli bütün tasarımları bırak (`releaseImages`)
+    func dropImageDesigns() {
+        lock.lock(); defer { lock.unlock() }
+        order.removeAll { k in
+            guard k.title.logo != nil else { return false }
+            if let old = store.removeValue(forKey: k) { total -= old.cost }
+            return true
+        }
+    }
+
+    /// Bu tuval boyundaki tasarımları bırak (galeri kapanınca küçük önizleme boyutu)
+    func drop(canvas: CGSize) {
+        let w = canvas.width.rounded(), h = canvas.height.rounded()
+        lock.lock(); defer { lock.unlock() }
+        order.removeAll { k in
+            guard k.w == w && k.h == h else { return false }
+            if let old = store.removeValue(forKey: k) { total -= old.cost }
+            return true
+        }
+    }
+
     private static func make(_ e: TitleEnv) -> TitleDesign {
-        switch e.title.preset {
+        guard let classic = e.title.preset.classic else {
+            if let d = e.title.preset.design { return KitTitleDesign(d, e) }
+            return EmptyTitleDesign()
+        }
+        switch classic {
         case .bigTitle: return BigTitleDesign(e)
         case .stack: return StackDesign(e)
         case .lowerThird: return LowerThirdDesign(e)

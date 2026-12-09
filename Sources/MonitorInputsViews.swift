@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 // MARK: - Harici monitörler: Ayarlar kartının içi ve menü panelindeki satır
 //
@@ -14,11 +15,12 @@ struct MonitorsCardContent: View {
             if !monitors.ddcAvailable {
                 Text(L("Bu Mac'te monitör kontrolü desteklenmiyor (Apple Silicon gerekir)."))
                     .font(.system(size: 11.5)).foregroundStyle(.orange)
-            } else if monitors.displays.isEmpty {
+            } else if monitors.shownDisplays.isEmpty, monitors.parked.isEmpty {
                 Text(L("Bağlı harici monitör yok"))
                     .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.6))
             } else {
-                ForEach(monitors.displays) { d in SettingsMonitorRow(monitors: monitors, display: d) }
+                ForEach(monitors.shownDisplays) { d in SettingsMonitorRow(monitors: monitors, display: d) }
+                ForEach(monitors.parked) { p in SettingsParkedRow(monitors: monitors, parked: p) }
             }
             HStack {
                 Spacer()
@@ -172,6 +174,8 @@ struct MonitorInputsSection: View {
                 if let q = question(for: input, isMac: input.value == mac, flow: flow) { q }
             }
             addMenu(p, key: key)
+            ParkSwitchRow(monitors: monitors, key: key)
+                .padding(.top, 4)
         }
     }
 
@@ -410,7 +414,8 @@ struct PanelMonitorSection: View {
                 .foregroundStyle(.white.opacity(0.45))
                 .padding(.leading, 4)
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(monitors.displays) { d in PanelMonitorRow(monitors: monitors, display: d) }
+                ForEach(monitors.shownDisplays) { d in PanelMonitorRow(monitors: monitors, display: d) }
+                ForEach(monitors.parked) { p in PanelParkedRow(monitors: monitors, parked: p) }
             }
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
@@ -429,7 +434,10 @@ struct PanelMonitorRow: View {
         let vol = Binding<Double>(get: { monitors.displays.first { $0.id == id }?.volume ?? 0 },
                                   set: { monitors.setVolume($0, for: id) })
         VStack(alignment: .leading, spacing: 4) {
-            Text(d.ddc ? d.name : L("%@ · desteklemiyor", d.name)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+            HStack(spacing: 6) {
+                Text(d.ddc ? d.name : L("%@ · desteklemiyor", d.name)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                if let r = monitors.refusal(id) { ParkRefusalLabel(refusal: r) }
+            }
             HStack(spacing: 8) {
                 Image(systemName: "sun.max.fill").font(.system(size: 11)).frame(width: 16).foregroundStyle(.white.opacity(0.6))
                 Slider(value: bright, in: 0...100).tint(Brand.red)
@@ -461,10 +469,23 @@ struct PanelMonitorRow: View {
     }
 
     private func chip(_ input: MonitorInput, on: Bool, mac: Bool) -> some View {
-        Button {
+        PanelInputChip(input: input, on: on, mac: mac) {
             guard !on else { return }
             monitors.inputs.select(display, value: input.value)
-        } label: {
+        }
+    }
+}
+
+/// Paneldeki giriş düğmesi
+private struct PanelInputChip: View {
+    let input: MonitorInput
+    let on: Bool
+    let mac: Bool
+    var enabled = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
             HStack(spacing: 4) {
                 // Bu Mac'in girişi dizüstü simgesiyle
                 Image(systemName: mac ? "laptopcomputer" : input.kind.symbol).font(.system(size: 9.5, weight: .semibold))
@@ -481,6 +502,257 @@ struct PanelMonitorRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(MenuRowStyle(radius: 8))
+        .disabled(!enabled)
+        .opacity(enabled || on ? 1 : 0.4)
         .help(mac ? L("%@ · Bu Mac", input.name) : input.name)
+    }
+}
+
+// MARK: - Kapalı sayılan monitör
+
+/// "Başka girişteyken kapalı say" anahtarı: Bu Mac'in girişi biliniyorsa ve bu Mac'te kullanılabiliyorsa
+struct ParkSwitchRow: View {
+    @ObservedObject var monitors: Monitors
+    let key: MonitorKey
+
+    var body: some View {
+        if monitors.canPark, let p = monitors.inputs.profile(for: key), p.macInput != nil {
+            HStack(spacing: 8) {
+                Image(systemName: "rectangle.slash")
+                    .font(.system(size: 12))
+                    .frame(width: 20)
+                    .foregroundStyle(.white.opacity(0.75))
+                Text(L("Başka girişteyken kapalı say")).font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 6)
+                BrandToggle(isOn: Binding(get: { monitors.inputs.profile(for: key)?.parkOnOtherInput ?? false },
+                                          set: { monitors.inputs.setParkOnOtherInput(key, $0) }))
+            }
+            .padding(.leading, 16)
+            .help(L("Missing bu monitörü başka bir girişe geçirince Mac onu çıkarılmış sayar: pencereler ve imleç diğer ekranlara geçer. Bu Mac'in girişine dönünce geri gelir."))
+        }
+    }
+}
+
+/// Durum: kapalı sayılıyor / geri getiriliyor / geri gelmedi
+private struct ParkStateLabel: View {
+    let note: Monitors.ParkNote?
+    var size: CGFloat = 11
+
+    var body: some View {
+        switch note {
+        case .returning:
+            HStack(spacing: 4) {
+                ProgressView().controlSize(.mini)
+                Text(L("Geri getiriliyor…")).font(.system(size: size)).foregroundStyle(.white.opacity(0.6))
+            }
+        case .didNotReturn:
+            Text(L("Geri gelmedi")).font(.system(size: size, weight: .medium)).foregroundStyle(.orange)
+                .help(L("Kabloyu çıkarıp yeniden tak ya da monitörün kendi giriş düğmesini kullan"))
+        case nil:
+            Text(L("Kapalı sayılıyor")).font(.system(size: size)).foregroundStyle(.white.opacity(0.5))
+                .help(L("Mac bu ekranı çıkarılmış sayıyor"))
+        }
+    }
+}
+
+/// Kapalı sayılmadı (kısa süre görünür); neden ipucunda
+struct ParkRefusalLabel: View {
+    let refusal: Monitors.ParkRefusal
+
+    var body: some View {
+        Text(L("Kapalı sayılmadı")).font(.system(size: 11)).foregroundStyle(.orange)
+            .help(Self.reason(refusal))
+    }
+
+    static func reason(_ r: Monitors.ParkRefusal) -> String {
+        switch r {
+        case .lastDisplay: return L("Başka açık ekran kalmayacaktı")
+        case .stillOnMac: return L("Monitör hâlâ bu Mac'in girişinde")
+        case .flowRunning: return L("Bir deneme sürüyor")
+        case .confirmPending: return L("Başka bir ekranın onayı bekleniyor")
+        case .failed: return L("macOS ekranı kapatmadı")
+        case .notUnique: return L("Aynı modelden iki monitör ayırt edilemiyor")
+        case .unavailable, .featureOff, .switchOff, .builtin, .alreadyParked: return L("Şu an kullanılamıyor")
+        }
+    }
+}
+
+/// "Geri getir": ekranı açar, sonra Bu Mac'in girişine geçirir. Ayarlar'da komşu "Dene" / "Geri dön" gibi küçük düğme;
+/// panelde giriş düğmeleriyle aynı görünüm.
+private struct BringBackButton: View {
+    @ObservedObject var monitors: Monitors
+    let id: CGDirectDisplayID
+    var panel = false
+
+    var body: some View {
+        let busy = monitors.parkNote(id) == .returning
+        if panel {
+            Button { monitors.bringBack(id) } label: {
+                Text(L("Geri getir"))
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .foregroundStyle(Color.white.opacity(0.9))
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.10)))
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(MenuRowStyle(radius: 7))
+            .disabled(busy)
+            .opacity(busy ? 0.5 : 1)
+            .help(L("Ekranı yeniden açar ve monitörü bu Mac'in girişine geçirir"))
+        } else {
+            Button(L("Geri getir")) { monitors.bringBack(id) }
+                .controlSize(.small)
+                .disabled(busy)
+                .help(L("Ekranı yeniden açar ve monitörü bu Mac'in girişine geçirir"))
+        }
+    }
+}
+
+/// Ayarlar'da kapalı sayılan monitör: ad, durum, Geri getir ve anahtar (kapatınca ekran açılır)
+struct SettingsParkedRow: View {
+    @ObservedObject var monitors: Monitors
+    let parked: ParkedMonitor
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "display")
+                Text(parked.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                ParkStateLabel(note: monitors.parkNote(parked.displayID), size: 11.5)
+                Spacer(minLength: 6)
+                BringBackButton(monitors: monitors, id: parked.displayID)
+            }
+            ParkSwitchRow(monitors: monitors, key: parked.key)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.white.opacity(0.05)))
+    }
+}
+
+/// Panelde kapalı sayılan monitör: kaydırıcı yok (monitör başka cihazı gösteriyor, DDC'ye güvenilmez);
+/// girişler görünür, geçilen giriş vurgulu, Bu Mac'in girişi geri getirir, diğerleri pasif.
+struct PanelParkedRow: View {
+    @ObservedObject var monitors: Monitors
+    let parked: ParkedMonitor
+
+    var body: some View {
+        let id = parked.displayID
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(parked.name).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1).truncationMode(.tail)
+                ParkStateLabel(note: monitors.parkNote(id))
+                Spacer(minLength: 4)
+                BringBackButton(monitors: monitors, id: id, panel: true)
+            }
+            if let p = monitors.inputs.profile(for: parked.key) {
+                let visible = p.panelInputs
+                let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: max(1, min(visible.count, 3)))
+                LazyVGrid(columns: columns, spacing: 4) {
+                    ForEach(visible) { input in
+                        let mac = input.value == p.macInput
+                        PanelInputChip(input: input, on: input.value == parked.input, mac: mac,
+                                       enabled: mac && monitors.parkNote(id) != .returning) {
+                            if mac { monitors.bringBack(id) }
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+}
+
+// MARK: - Geçici kapatmanın onayı ("Bu çözünürlük kalsın mı?" gibi)
+
+/// Kalan her ekranda gösterilen kart: tek satır, geri sayım, "Kalsın" ve "Geri al"
+struct ParkConfirmView: View {
+    @ObservedObject var monitors: Monitors
+    /// Kartın gösterildiği ekran ("Kalsın" bu ekranı görünür sayar)
+    let screenID: CGDirectDisplayID
+
+    var body: some View {
+        let c = monitors.pendingConfirm
+        HStack(spacing: 12) {
+            Image(systemName: "rectangle.slash")
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(.white.opacity(0.14)))
+            Text(L("%@ kapalı sayılıyor", c?.name ?? ""))
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: 240, alignment: .leading)
+            Text("\(c?.remaining ?? 0)")
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.6))
+                .frame(minWidth: 20)
+                .help(L("Yanıt vermezsen bu kadar saniye sonra geri alınır"))
+            Button(L("Geri al")) { monitors.undoPark() }
+                .buttonStyle(GlassButtonStyle())
+            Button(L("Kalsın")) { monitors.keepParked(clickedOn: screenID) }
+                .buttonStyle(BrandButtonStyle())
+        }
+        .foregroundStyle(Color.white)
+        .padding(.leading, 10)
+        .padding(.trailing, 12)
+        .padding(.vertical, 10)
+        .darkGlass(radius: 22)
+        .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
+        .padding(HUDView.margin)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Tıklanabilen ama hiçbir zaman anahtar / ana pencere olmayan, odak çalmayan panel
+final class ParkConfirmPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Onay panelleri: kalan her etkin ekranda bir tane, ekranın üst ortasında, normal pencerelerin üstünde, tüm Masaüstlerinde.
+@MainActor final class ParkConfirmPanels {
+    static let shared = ParkConfirmPanels()
+    private var panels: [ParkConfirmPanel] = []
+
+    /// Panel kurulur (gösterilmez). Deneme düzeneği de bunu kullanıp ekran dışında, saydam çizer.
+    static func makePanel(monitors: Monitors, screenID: CGDirectDisplayID) -> ParkConfirmPanel {
+        let p = ParkConfirmPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 90),
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.level = .floating
+        p.isFloatingPanel = true
+        p.hidesOnDeactivate = false
+        p.becomesKeyOnlyIfNeeded = true
+        p.isReleasedWhenClosed = false
+        p.animationBehavior = .none
+        p.appearance = NSAppearance(named: .darkAqua)
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        let host = GlassHostingView(rootView: ParkConfirmView(monitors: monitors, screenID: screenID))
+        p.contentView = host
+        p.setContentSize(host.fittingSize)
+        return p
+    }
+
+    func show(on ids: [CGDirectDisplayID], monitors: Monitors) {
+        hide()
+        for id in ids {
+            guard let screen = NSScreen.screens.first(where: {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == id
+            }) else { continue }
+            let p = Self.makePanel(monitors: monitors, screenID: id)
+            let f = screen.visibleFrame, size = p.frame.size
+            p.setFrameOrigin(NSPoint(x: (f.midX - size.width / 2).rounded(), y: f.maxY - size.height - 40))
+            p.orderFrontRegardless()      // öne çıkar ama etkinleştirmez, odak almaz
+            panels.append(p)
+        }
+    }
+
+    func hide() {
+        panels.forEach { $0.orderOut(nil) }
+        panels = []
     }
 }

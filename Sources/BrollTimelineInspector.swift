@@ -2,11 +2,13 @@ import AppKit
 import SwiftUI
 import CoreMedia
 
-// MARK: - B-roll: seçili katman öğesinin ayarları (sahnenin yanında)
+// MARK: - B-roll: seçili parçanın / öğenin ayarları (sahnenin yanında)
 //
-// Yazı: yazı ajanının denetçisi (FilesBrollTitleInspector). Görsel / video: ölçek, yer, opaklık, yumuşak giriş ve
-// çıkış. Ses: yumuşak giriş ve çıkış. Her değişiklik hemen görüntüye yansır; aynı ayarın art arda değişiklikleri
-// (yazı yazmak, kaydırıcı sürüklemek) tek geri alma adımıdır (MediaEditProject.coalescing).
+// Ana izdeki parça (video ya da görsel) ve görüntü katmanındaki görsel / video: görünüş denetçisi
+// (FilesBrollLookInspector: dönüşüm, kırpma, birleştirme, efektler), öğede altında yumuşak giriş / çıkış. Yazı: yazı
+// denetçisi, altında aynı kaydırmada görünüş (`isTitle`). Ses: yumuşak giriş ve çıkış. Her değişiklik hemen
+// görüntüye yansır (yalnız görünüş değiştiyse oynatıcı yeniden kurulmaz); aynı ayarın art arda değişiklikleri (yazı
+// yazmak, kaydırıcı sürüklemek) tek geri alma adımıdır (MediaEditProject.coalescing).
 
 struct FilesBrollInspectorSlot: View {
     @ObservedObject var state: FilesMediaEditorState
@@ -16,23 +18,42 @@ struct FilesBrollInspectorSlot: View {
 
     static let width: CGFloat = FilesBrollTitleInspector.width
 
+    /// Gösterilir mi: katman öğesi ya da ana izde video / görsel parça seçili
+    static func shows(_ state: FilesMediaEditorState, _ project: MediaEditProject) -> Bool {
+        guard let id = state.selectedID else { return false }
+        return project.item(id) != nil || project.segments.contains { $0.id == id && $0.clip != nil }
+    }
+
     var body: some View {
         if let id = state.selectedID, let (track, it) = project.item(id) {
-            HStack(spacing: 0) {
-                Rectangle().fill(p.divider).frame(width: 1)
-                VStack(spacing: 0) {
-                    header(track, it)
-                    Rectangle().fill(p.divider).frame(height: 1)
-                    ScrollView(.vertical) {
-                        content(track, it)
-                            .id(it.id)
-                    }
-                }
-                .frame(width: Self.width)
-                .background(background)
+            let (symbol, kind) = kindTitle(track, it)
+            panel(symbol, kind, it.title?.preset.title ?? it.media?.source.lastPathComponent ?? "", id: it.id) {
+                content(track, it)
             }
-            .transition(.move(edge: .trailing).combined(with: .opacity))
+        } else if let id = state.selectedID, let seg = project.segments.first(where: { $0.id == id }), let clip = seg.clip {
+            panel(clip.isStill ? "photo" : "film", (clip.isStill ? L("Görsel") : L("Video")) + " · V1",
+                  seg.source.lastPathComponent, id: seg.id) {
+                look(seg.id, transform: clip.transform, effects: clip.effects, isTitle: false)
+            }
         }
+    }
+
+    private func panel<C: View>(_ symbol: String, _ kind: String, _ name: String, id: UUID,
+                                @ViewBuilder _ content: () -> C) -> some View {
+        HStack(spacing: 0) {
+            Rectangle().fill(p.divider).frame(width: 1)
+            VStack(spacing: 0) {
+                header(symbol, kind, name)
+                Rectangle().fill(p.divider).frame(height: 1)
+                ScrollView(.vertical) {
+                    content()
+                        .id(id)
+                }
+            }
+            .frame(width: Self.width)
+            .background(background)
+        }
+        .transition(.move(edge: .trailing).combined(with: .opacity))
     }
 
     @ViewBuilder private var background: some View {
@@ -51,10 +72,8 @@ struct FilesBrollInspectorSlot: View {
         return m.isStill ? ("photo", L("Görsel")) : ("film", L("Video"))
     }
 
-    private func header(_ track: BrollTrack, _ it: BrollTrackItem) -> some View {
-        let (symbol, kind) = kindTitle(track, it)
-        let name = it.title?.preset.title ?? it.media?.source.lastPathComponent ?? ""
-        return HStack(spacing: 8) {
+    private func header(_ symbol: String, _ kind: String, _ name: String) -> some View {
+        HStack(spacing: 8) {
             Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(Color(nsColor: p.brollInk))
                 .frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
@@ -75,33 +94,104 @@ struct FilesBrollInspectorSlot: View {
         .frame(height: 44)
     }
 
+    private func look(_ id: UUID, transform: BrollTransform, effects: [BrollEffect], isTitle: Bool) -> some View {
+        FilesBrollLookInspector(transform: transform, effects: effects, isTitle: isTitle,
+                                showsBlend: project.blendApplies(to: id),
+                                onTransform: { t, field in editor.editLook(id, transform: t, field: field) },
+                                onEffects: { e, field in editor.editEffects(id, e, field: field) },
+                                onEnd: { editor.lookEditEnded() })
+    }
+
+    private var sectionDivider: some View {
+        Rectangle().fill(p.fg.opacity(p.dark ? 0.10 : 0.09)).frame(height: 1)
+    }
+
     @ViewBuilder private func content(_ track: BrollTrack, _ it: BrollTrackItem) -> some View {
         switch it.content {
         case .title(let t):
-            FilesBrollTitleInspector(title: t) { new in editor.editTitle(it.id, new) }
+            VStack(spacing: 0) {
+                FilesBrollTitleInspector(title: t, onChange: { new in editor.editTitle(it.id, new) },
+                                         onEdit: { ev in editor.titleEdit(it.id, ev) })
+                sectionDivider
+                look(it.id, transform: it.transform, effects: it.effects, isTitle: true)
+            }
         case .media(let m):
-            FilesBrollPlacementInspector(placement: m.placement, picture: track.kind == .video && (m.hasVideo || m.isStill),
-                                         itemSeconds: it.duration.seconds) { pl in
+            let picture = track.kind == .video && (m.hasVideo || m.isStill)
+            let fades = FilesBrollPlacementInspector(placement: project.itemLayout(it.id) ?? BrollItemLayout(), picture: picture,
+                                                     itemSeconds: it.duration.seconds, showLayout: false) { pl in
                 editor.editPlacement(it.id, pl)
             } done: {
                 project.endCoalescing()
             }
+            if picture {
+                VStack(spacing: 0) {
+                    look(it.id, transform: it.transform, effects: it.effects, isTitle: false)
+                    sectionDivider
+                    fades
+                }
+            } else {
+                fades
+            }
+        }
+    }
+}
+
+/// Sahnenin solundaki efekt kitaplığı (B-roll şeridindeki "Efektler" ile açılır, oturum boyunca açık kalır)
+struct FilesBrollEffectsPanel: View {
+    @ObservedObject var state: FilesMediaEditorState
+    @ObservedObject var project: MediaEditProject
+    let editor: FilesMediaEditorController
+    @State private var sample: CGImage?
+    @Environment(\.filesPalette) private var p
+
+    /// Sahneye en az bu kadar genişlik kalmalı; kalmıyorsa kitaplık yer vermez (seçime bağlı denetçi kalır)
+    static let stageMinWidth: CGFloat = 240
+
+    static func fits(width: CGFloat, inspector: Bool) -> Bool {
+        let used = FilesBrollEffectsLibrary.width + 1 + (inspector ? FilesBrollInspectorSlot.width + 1 : 0)
+        return width - used >= stageMinWidth
+    }
+
+    /// Denetçi gösterilebilir mi: kitaplık kapalıysa hep; açıksa ikisi ve sahne sığıyorsa (kitaplık önce gelir)
+    static func showsInspector(width: CGFloat, libraryOpen: Bool) -> Bool {
+        !libraryOpen || fits(width: width, inspector: true)
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            FilesBrollEffectsLibrary(sample: sample, canAdd: editor.canAddEffectToSelection,
+                                     addHint: editor.effectAddHint) { k in editor.addEffect(k) }
+                .frame(width: FilesBrollEffectsLibrary.width)
+                .background(background)
+            Rectangle().fill(p.divider).frame(width: 1)
+        }
+        .task(id: state.selectedID) { sample = await editor.effectSample() }
+    }
+
+    @ViewBuilder private var background: some View {
+        switch p.theme {
+        case .missing: Color.black.opacity(0.16)
+        case .glass: p.dark ? Color.black.opacity(0.08) : Color.white.opacity(0.22)
+        case .windows: p.winSurface
+        case .finder: Color(nsColor: .controlBackgroundColor)
         }
     }
 }
 
 /// Görsel / video: ölçek, yer, opaklık, yumuşak giriş / çıkış. Ses: yalnız yumuşak giriş / çıkış
 struct FilesBrollPlacementInspector: View {
-    let placement: BrollPlacement
+    let placement: BrollItemLayout
     let picture: Bool
     let itemSeconds: Double
-    let onChange: (BrollPlacement) -> Void
+    /// false: yalnız yumuşak giriş / çıkış (ölçek, yer, opaklık görünüş denetçisinde)
+    var showLayout = true
+    let onChange: (BrollItemLayout) -> Void
     let done: () -> Void
     @Environment(\.filesPalette) private var p
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if picture {
+            if picture && showLayout {
                 row(L("Ölçek")) {
                     slider(\.scale, 0.1...3, text: LPercent(Int((placement.scale * 100).rounded())))
                 }
@@ -147,7 +237,7 @@ struct FilesBrollPlacementInspector: View {
     /// Yumuşak geçiş en çok öğenin yarısı (çizimde de öyle sınırlanır), en çok 5 sn
     private var maxFade: Double { max(0.1, min(5, itemSeconds / 2)) }
 
-    private func edit(_ change: (inout BrollPlacement) -> Void) {
+    private func edit(_ change: (inout BrollItemLayout) -> Void) {
         var n = placement
         change(&n)
         guard n != placement else { return }
@@ -170,7 +260,7 @@ struct FilesBrollPlacementInspector: View {
         .frame(minHeight: 22)
     }
 
-    private func slider(_ key: WritableKeyPath<BrollPlacement, Double>, _ range: ClosedRange<Double>, text: String) -> some View {
+    private func slider(_ key: WritableKeyPath<BrollItemLayout, Double>, _ range: ClosedRange<Double>, text: String) -> some View {
         slider(Binding(get: { placement[keyPath: key] }, set: { v in edit { $0[keyPath: key] = v } }), range, text: text)
     }
 

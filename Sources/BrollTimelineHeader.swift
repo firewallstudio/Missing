@@ -8,7 +8,8 @@ import SwiftUI
 // paylaşılır). Görüntü katmanı: ad, göster / gizle, sesi olan öğe varsa ses aç / kapat ve düzeyi. Ana iz: klip
 // sesleri aç / kapat ve düzeyi. Geçiş sesleri: aç / kapat ve düzeyi. Ses katmanı: ses aç / kapat ve düzeyi.
 // Düzey sürüklenirken yalnız burada çizilir; fare bırakılınca bir kez kaydedilir (tek geri alma adımı).
-// Sağ tık: katmanı sil.
+// Görüntü satırlarının üstünde ve ses satırlarının altında küçük "+" (boş satır ekler). Satırın üzerine gelince
+// küçük silme düğmesi. Sağ tık: yukarı / aşağı taşı, satırı sil (onay yok, geri alınır).
 
 @MainActor final class FilesBrollTimelineHeader: NSView, NSViewToolTipOwner {
     static let width: CGFloat = 116
@@ -18,6 +19,7 @@ import SwiftUI
 
     enum Control: Equatable {
         case eye(UUID), mute(UUID), volume(UUID), clipAudio, clipVolume, sfxOn, sfxVolume
+        case addRow(BrollTrackKind), deleteRow(UUID)
     }
 
     struct Line {
@@ -38,6 +40,9 @@ import SwiftUI
     private var pendingTips: [Tip] = []
     private var installedTips: [Tip] = []
     private(set) var tipInstalls = 0
+    /// Üzerinde durulan satır (silme düğmesi görünür)
+    private(set) var hoverTrack: UUID?
+    private var tracking: NSTrackingArea?
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -149,6 +154,7 @@ import SwiftUI
         NSBezierPath(rect: NSRect(x: 0, y: FilesMediaTimelineView.rulerH, width: bounds.width,
                                   height: max(0, bounds.height - FilesMediaTimelineView.rulerH))).addClip()
         for l in lines() { drawLine(l, p) }
+        for k in [BrollTrackKind.video, .audio] { drawAddRow(k, p) }
         NSGraphicsContext.restoreGraphicsState()
         installTipsIfChanged()
         // Cetvelin karşısı
@@ -201,11 +207,40 @@ import SwiftUI
             drawIcon(e.on ? "eye" : "eye.slash", r, on: e.on, p)
             addTip(r, e.on ? L("Katmanı gizle") : L("Katmanı göster"))
         }
+        if let id = l.row.kind.trackID, id == hoverTrack, let r = deleteRect(l) {
+            drawIcon("trash", r, on: true, p)
+            addTip(r, L("Satırı sil"))
+        }
         if let v = l.volume {
             let value = volumeDrag?.control == v.control ? volumeDrag!.value : v.value
             drawSlider(sliderRect(l), value: value, active: v.active, dragging: volumeDrag?.control == v.control, p)
             addTip(sliderHitRect(l), L("Ses düzeyi") + ": " + LPercent(Int((value * 100).rounded())))
         }
+    }
+
+    /// Satırın silme düğmesi (yalnız üzerine gelince): simgelerin solunda
+    func deleteRect(_ l: Line) -> NSRect? {
+        guard l.row.kind.trackID != nil else { return nil }
+        return iconRect(l, slot: iconCount(l))
+    }
+
+    /// "+" düğmesi: görüntü satırlarının üstündeki, ses satırlarının altındaki ince satırda (sağda)
+    func addRowRect(_ kind: BrollTrackKind) -> NSRect? {
+        guard let doc = document, let r = doc.row(kind == .video ? .newVideo : .newAudio) else { return nil }
+        let rr = rowRect(r)
+        return NSRect(x: bounds.width - 24, y: rr.midY - 8, width: 18, height: 16)
+    }
+
+    private func drawAddRow(_ kind: BrollTrackKind, _ p: FilesPalette) {
+        guard let r = addRowRect(kind), r.maxY > FilesMediaTimelineView.rulerH else { return }
+        p.nsFG.withAlphaComponent(p.dark ? 0.08 : 0.07).setFill()
+        NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
+        if let img = document?.symbol("plus", p.nsFG.withAlphaComponent(0.75), size: 9) {
+            let s = img.size
+            img.draw(in: NSRect(x: r.midX - s.width / 2, y: r.midY - s.height / 2, width: s.width, height: s.height),
+                     from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        addTip(r, kind == .video ? L("Görüntü satırı ekle") : L("Ses satırı ekle"))
     }
 
     private func muteHelp(_ c: Control, on: Bool) -> String {
@@ -281,7 +316,16 @@ import SwiftUI
 
     /// Tıklanan denetim
     func control(at pt: NSPoint) -> (Control, Line)? {
+        for k in [BrollTrackKind.video, .audio] {
+            if let r = addRowRect(k), r.insetBy(dx: -2, dy: -1).contains(pt), let doc = document,
+               let row = doc.row(k == .video ? .newVideo : .newAudio) {
+                return (.addRow(k), Line(row: row, name: "", help: ""))
+            }
+        }
         for l in lines() {
+            if let id = l.row.kind.trackID, id == hoverTrack, let r = deleteRect(l), r.insetBy(dx: -1, dy: -1).contains(pt) {
+                return (.deleteRow(id), l)
+            }
             var slot = 0
             if let m = l.mute {
                 if iconHitRect(l, slot: slot).contains(pt) { return (m.control, l) }
@@ -335,8 +379,37 @@ import SwiftUI
             var m = pr.mixer
             m.sfxOn.toggle()
             pr.setMixer(m)
+        case .addRow(let k): editor?.addRow(k)
+        case .deleteRow(let id): editor?.deleteRow(id); setHover(nil)
         default: break
         }
+    }
+
+    // MARK: Üzerine gelme (silme düğmesi)
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = tracking { removeTrackingArea(t) }
+        let t = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                               owner: self)
+        addTrackingArea(t)
+        tracking = t
+    }
+
+    override func mouseMoved(with event: NSEvent) { hover(at: convert(event.locationInWindow, from: nil)) }
+    override func mouseExited(with event: NSEvent) { setHover(nil) }
+
+    /// Deneme düzeneği de çağırır
+    func hover(at pt: NSPoint) {
+        guard pt.y > FilesMediaTimelineView.rulerH, let doc = document,
+              let r = doc.rows.first(where: { rowRect($0).contains(pt) }) else { setHover(nil); return }
+        setHover(r.kind.trackID)
+    }
+
+    func setHover(_ id: UUID?) {
+        guard hoverTrack != id else { return }
+        hoverTrack = id
+        needsDisplay = true
     }
 
     /// Düzeyi kaydet (tek geri alma adımı)
@@ -369,7 +442,17 @@ import SwiftUI
         let pt = convert(event.locationInWindow, from: nil)
         guard let pr = project, let doc = document,
               let r = doc.rows.first(where: { rowRect($0).contains(pt) }), let id = r.kind.trackID else { return nil }
-        return FilesBrollMenu.make([.init(L("Katmanı sil"), "trash", false) { pr.removeTrack(id) }])
+        return Self.rowMenu(id, editor: editor, project: pr)
+    }
+
+    /// Satırın sağ tık menüsü: yukarı / aşağı taşı (kendi türünün içinde), sil
+    static func rowMenu(_ id: UUID, editor: FilesMediaEditorController?, project pr: MediaEditProject) -> NSMenu {
+        var up = FilesBrollMenu.Item(L("Yukarı taşı"), "arrow.up", false) { editor?.moveRow(id, by: -1) }
+        var down = FilesBrollMenu.Item(L("Aşağı taşı"), "arrow.down", false) { editor?.moveRow(id, by: 1) }
+        if editor?.canMoveRow(id, by: -1) != true { up.action = nil }
+        if editor?.canMoveRow(id, by: 1) != true { down.action = nil }
+        return FilesBrollMenu.make([up, down, .separator,
+                                    .init(L("Satırı sil"), "trash", false) { if let editor { editor.deleteRow(id) } else { pr.removeTrack(id) } }])
     }
 }
 

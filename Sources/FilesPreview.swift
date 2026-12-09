@@ -1205,7 +1205,7 @@ final class FilesPreviewRootView: NSView {
         let frame = panel?.isVisible == true ? panel?.frame : nil
         let c = controller
         close(animated: false)
-        FilesMediaEditor.open(u, from: c, sourceFrame: frame)
+        VideoLauncher.edit(u, from: c, sourceFrame: frame)   // Missing Video'da (yoksa burada)
     }
 
     /// İşaretlenen fotoğraf kaydedildi: önizleme onu gösterir (üstüne yazıldıysa aynı adla, yeniden çözülerek)

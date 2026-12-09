@@ -102,14 +102,16 @@ Ekolayzır ve ses dengeleyici **macOS 14.2 ya da sonrasını** ister. macOS'un k
 
 **Harici monitörler**
 
-<div align="center"><img src="docs/images/tr/monitor.png" alt="Ayarlar › Ekran › Harici monitörler: parlaklık ve ses kaydırıcılı Monitör A, birinde Bu Mac etiketi olan girişleri, Dene düğmeleri ve Giriş ekle" width="577"></div>
+<div align="center"><img src="docs/images/tr/monitor.png" alt="Ayarlar › Ekran › Harici monitörler: parlaklık ve ses kaydırıcılı Monitör A, birinde Bu Mac etiketi olan girişleri, Dene düğmeleri, Giriş ekle ve açık Başka girişteyken kapalı say düğmesi" width="577"></div>
 
 - Menü çubuğu panelinde DDC/CI ile **parlaklık ve ses** kaydırıcıları. Ses kaydırıcısı her monitör için **Otomatik**, **Hep göster** ya da **Gösterme** olarak ayarlanır. Ses monitörden çıkarken klavyenin ses tuşları da monitörün sesini değiştirir (bkz. [Ses](#ses)).
 - Girişi menü çubuğundan **değiştir**. Ayarlar › Ekran'da bir kez **Girişleri tanımla**'ya bas: Mac, monitöre hangi girişleri olduğunu ve şu an hangisinde olduğunu sorar. Her monitör modeli ve seri numarasıyla hatırlanır; çıkarıp takınca her şey yerinde durur.
 - Hiç kullanmadığın girişleri **kaldır**, monitörün bildirmediği bir girişi (örneğin USB-C) **ekle**. Girişlere ad ver, birini **Dene** ile sına. Bazı LG ve Samsung monitörler **Başka yöntemle dene** ister.
 - Mac'in bağlı olduğu giriş **Bu Mac** etiketini taşır. Monitör başka bir girişi gösterirken Mac'e bağlı kalırsa (çoğunlukla HDMI'da) **Geri dön** düğmesi çıkar.
+- **Başka girişteyken kapalı say** (monitör başına, Ayarlar'da girişlerinin altında, başta kapalı): o monitörü menü çubuğundan başka bir girişe geçirince Mac birkaç saniye sonra onu çıkarılmış sayar; imleç oraya kaçmaz, pencereleri diğer ekranlara geçer. Panel onu **Kapalı sayılıyor** ve **Geri getir** ile gösterir; buna ya da Mac'in kendi girişine basmak ekranı yeniden açar ve monitörü Mac'e geçirir.
+- Bunu hemen yapması için Missing'in hâlâ görebildiğin bir ekran olduğunu bilmesi gerekir: Mac'in kendi ekranı açık, başka bir monitör bu Mac'i gösteriyor ya da o ekranı daha önce onayladın. Yoksa diğer ekranlarında 15 saniyelik bir soru çıkar, **Monitör A kapalı sayılıyor**: **Kalsın** kapalı tutar ve o ekran bir daha sorulmaz; **Geri al** ya da yanıt vermemek onu geri getirir. Açık kalacak başka ekran yoksa hiçbir şey kapatılmaz ve panel birkaç saniye **Kapalı sayılmadı** gösterir. Missing ekranları çıkarken, bir sonraki açılışta, öbür ekran gidince ve düğmeyi ya da özelliği kapatınca geri verir.
 
-Sınırlar: monitörün DDC/CI desteklemesi gerekir, bazıları komutları yok sayar. Monitör başka girişe geçince Mac çoğu zaman onunla konuşamaz; geri dönmek için monitörün kendi düğmesini ya da öbür cihazı kullan. Sadece Apple Silicon; DisplayLink yuvalarından çalışmaz.
+Sınırlar: monitörün DDC/CI desteklemesi gerekir, bazıları komutları yok sayar. Monitör başka girişe geçince Mac çoğu zaman onunla konuşamaz; geri dönmek için monitörün kendi düğmesini ya da öbür cihazı kullan. Aynı nedenle **Geri getir**'den sonra da monitörün kendi giriş düğmesi gerekebilir; kapalı say yalnız Missing'den yapılan geçişleri bilir, monitörün düğmeleriyle yapılanları bilmez. Aynı modelden iki monitör birbirinden ayırt edilemediği için kapalı sayılmaz; girişleri yine değiştirilebilir. Sadece Apple Silicon; DisplayLink yuvalarından çalışmaz.
 
 ## Dosyalar
 
@@ -124,7 +126,7 @@ Missing'in Finder'dan ayrı, kendi dosya penceresi. **Ayarlar › Dosyalar**'dan
 - **Arama (⌘Space):** dosya aramayı bulunduğun klasörde açar; **Tab** aramayı bütün Mac'e genişletir.
 - **Önizleme (Space):** temaya uyan bir önizleme penceresi; odağı almaz, oklar seçimi değiştirmeye devam eder. İki parmakla kıstırmak ya da **⌥** + fare tekerleği fotoğrafı ve videoyu işaretçiye doğru yakınlaştırır; çift tık geri döndürür.
 - **Fotoğraf işaretleme:** kalem, fosforlu kalem, ok, dikdörtgen, elips ve yazı, geri almayla. Asıl dosyanın üstüne kaydet (eskisi Çöp Sepeti'ne gider) ya da yanına yeni dosya olarak.
-- **Ses ve video düzenleyici:** zaman çizelgesinde kes, kırp, böl, yer değiştir, birleştir. Asıl dosyanın üstüne, yeni dosya olarak kaydet ya da MP4 (H.264 veya HEVC), MOV, M4A, WAV, AIFF veya CAF olarak dışa aktar. Aynı biçimde kalan kesimler yeniden kodlanmadan yazılır.
+- **Ses ve video düzenleyici:** zaman çizelgesinde kes, kırp, böl, yer değiştir, birleştir. Asıl dosyanın üstüne, yeni dosya olarak kaydet ya da MP4 (H.264 veya HEVC), MOV, M4A, WAV, AIFF veya CAF olarak dışa aktar. Aynı biçimde kalan kesimler yeniden kodlanmadan yazılır. Düzenleyici, Missing'in içindeki küçük bir uygulama olan **Missing Video**'da çalışır: Dock'ta kendi simgesi, ⌘Tab'da kendi yeri var; son penceresi kapanınca kapanır. Kaydedilmemiş değişiklikler varken çıkarken ya da oturumu kapatırken önce her düzenlenen video için sorar.
 - **Toplu yeniden adlandırma:** iki ya da daha çok öğe seçip Yeniden adlandır'ı seç. Pencerede gördüğün sırayla `ad-1`, `ad-2`, … olurlar, her biri kendi uzantısını korur; onaylamadan önce önizlemesini görürsün. Tek bir **⌘Z** hepsini geri alır.
 - **Kenar çubuğu:** Finder'la eşitlenen sık kullanılanlar, boş alanı yazan ve çıkarma düğmeli diskler, bulut klasörleri, etiketler, Son Kullanılanlar, Çöp Sepeti ve Ağ.
 - **Durum çubuğu:** öğe sayısı, diskteki boş alan (harici disklerde de doğru) ve bir `|` işaretinden sonra bulunduğun klasörün boyutu.
@@ -137,7 +139,7 @@ Missing'in Finder'dan ayrı, kendi dosya penceresi. **Ayarlar › Dosyalar**'dan
 
 ## B-roll videolar
 
-<div align="center"><img src="docs/images/tr/broll.gif" alt="Animasyon: B-roll video oluştur penceresi geçiş kartları oynarken, ardından uydurma resimler ve bir klip arasında Film yanığı, Kesintisiz, Hızlı kaydırma ve Glitch ile geçen hazır video, sonra her geçiş için bir işaretle düzenleyicideki sonuç" width="600"></div>
+<div align="center"><img src="docs/images/tr/broll.gif" alt="Animasyon: B-roll video oluştur penceresi geçiş kartları oynarken, ardından iki hareketli yazıyla, Film yanığının sıcak ışık süpürmesiyle, Kesintisiz, Hızlı kaydırma ve Glitch ile geçen hazır video, sonra efekt kitaplığı açık düzenleyicideki sonuç" width="600"></div>
 
 Dosyalar'da iki ya da daha çok görsel ve video seç, sağ tıkla, **B-roll video oluştur…**'u seç. Missing onları geçişli kısa bir videoya kurgular; Mac'inde, internetsiz.
 
@@ -145,15 +147,19 @@ Dosyalar'da iki ya da daha çok görsel ve video seç, sağ tıkla, **B-roll vid
 - **Biçim ve tempo:** yatay, dikey ya da kare; Sakin, Dengeli ya da Hızlı.
 - **Kurgu kendiliğinden:** görseller yavaşça yakınlaşır ya da kayar, yan yana iki görsel aynı hareketi yapmaz. Missing her videonun en iyi birkaç saniyesini, en net ve en hareketli kısmını alır; enerjik geçişlere hızlanarak girer ve çıkar.
 - **Sonrası senin:** sonuç düzenleyicide klip klip açılır. Bir geçiş işaretine tıklayıp geçişi ya da süresini değiştir; klibin hızını, görselin süresini ve hareketini değiştir; klip ekle ya da çıkar; yeni bir karışım için **Yeniden karıştır**.
-- **Katmanlar:** ana izin üstündeki katmanlara görsel, video ve yazı, altındaki katmanlara ses ekle; ekledikçe satırlar açılır. Öğeleri taşı, kırp, böl; kenarlara ve oynatma çizgisine yapışırlar. Her katmanın kendi ses düzeyi, sessiz ve gizle düğmesi var; kliplerin kendi sesi ve geçiş sesleri de ayrı ayarlanır.
+- **Katmanlar:** ana izin üstündeki katmanlara görsel, video ve yazı, altındaki katmanlara ses ekle; ekledikçe satırlar açılır ya da **+** ile boş bir görüntü veya ses satırı ekle. Öğeleri taşı, kırp, böl; kenarlara ve oynatma çizgisine yapışırlar. Her katmanın kendi ses düzeyi, sessiz ve gizle düğmesi var; kliplerin kendi sesi ve geçiş sesleri de ayrı ayarlanır. Satırın menüsü onu yukarı ya da aşağı taşır veya siler. Zaman çizelgesini uzatmak için görüntünün altındaki ayracı sürükle; çift tık otomatik yüksekliğe döndürür.
 - **Kaydırma ve tam uzunluk:** kaydırma aracıyla (**Y** ya da **⌥** ile sürükle) kısaltılmış klip yerinde ve aynı uzunlukta kalır; videonun hangi kısmını göstereceğini sağa sola kaydırırsın. **Tam uzunluk** klibi tek adımda videonun tamamına getirir.
-- **Yazılar:** büyük başlıktan alt banda, daktilodan neona ve çıkartmaya 14 hazır hareketli tasarım. Birini seç, sonra yazılarını, yazı tipini, boyutunu, renklerini ve yerini değiştir.
-- **Geçiş sesleri:** her geçişe ona uyan bir ses eklenir (vuş, kırbaç, yanma, flaş…). Tek bir geçiş için başka bir ses ya da sessiz seç, ya da hepsini birden kıs.
+- **Klip ayarları:** bir klip, katman öğesi ya da yazı seç; sağdaki panelde **Dönüşüm** (büyütme, ayrı genişlik ve yükseklik, konum, döndürme, çevirme), **Kırpma** (her kenar ve yumuşaklık), **Birleştirme** (katmanlar için karışım kipi, opaklık) ve **Sığdırma** (Otomatik, Doldur, Sığdır, Uzat; yuvarlak köşeler) var. Yazılarda Dönüşüm ve Birleştirme bulunur. Değeri yaz ya da kaydırıcıya çift tıklayıp sıfırla; görüntüde sürükleyerek taşı, köşesinden sürükleyerek büyüt.
+- **Efektler:** **Efektler** yedi grupta (Hareket, Renk, Işık, Bulanıklık, Stil, Çarpıtma, Retro) 68 efektlik bir kitaplık açar; her kart kendini önizler, adla aranır. **+** ile, çift tıklayarak ya da bir klibin, katman öğesinin veya görüntünün üstüne sürükleyerek ekle. Klip başına en çok altı; her birinin kendi miktarı, düğmesi ve sırası var. Efektli kliplerde **fx** yazar.
+- **Yazılar:** üç sekmede 174 hareketli tasarım: **Tipografi** (79), **Alt bant** (62) ve kendi görselini (PNG, JPEG, HEIC, PDF ya da SVG) canlandıran **Logo** (33). Adla ara, hareketini görmek için kartın üstüne gel. Birini seç, sonra yazılarını, yazı tipini, boyutunu, renklerini ve yerini değiştir.
+- **Geçiş sesleri:** dört grupta 28 ses (vuşlar, vuruşlar, yükselişler, dokular). Her geçişe ona uyan biri eklenir; tek bir geçiş için başka bir ses ya da sessiz seç, ya da hepsini birden kıs. **Ses › Efekt sesleri** bir sesi ses satırına da koyar.
 - **Kaydet** ilk dosyanın yanına yeni bir `B-roll.mp4` yazar. Asıl dosyalara dokunulmaz.
 
-<div align="center"><img src="docs/images/tr/broll-editor.png" alt="B-roll düzenleyici: geçiş işaretli ana izin üstünde yazı ve görsel katmanları, altında geçiş sesleri satırı ve iki ses katmanı, her birinin kendi ses düzeyi, görüntünün yanında açık yazı paneli" width="640"></div>
+<div align="center"><img src="docs/images/tr/broll-editor.png" alt="B-roll düzenleyici: solda efekt kitaplığı, sahnede seçili döndürülmüş bir resim içinde resim ve sağda Dönüşüm ayarları, yazı ve görsel taşıyan iki katmanın üstünde eklenmiş boş bir satır, fx işaretli klipler, geçiş sesleri satırı ve iki ses katmanı" width="640"></div>
 
-<div align="center"><img src="docs/images/tr/broll-titles.png" alt="Yazı tasarımları: Büyük başlık, Yığın, Alt bant, Daktilo, Kelime kelime, Zarif, Çerçeve, Neon, Parazit, Çıkartma, Alıntı, Yer ve tarih, Kayan yazı ve Fosforlu" width="640"></div>
+<div align="center"><img src="docs/images/tr/broll-effects.png" alt="Efekt kitaplığının Renk grubu ve yanında bir klibin ayarları: Dönüşüm açık; Kırpma, Birleştirme ve Sığdırma kapalı; düğmeleri ve kaydırıcılarıyla üç efekt, Soğuk, Film greni ve El kamerası" width="460"></div>
+
+<div align="center"><img src="docs/images/tr/broll-titles.png" alt="Tipografi sekmesinde yazı galerisi, Alt bant ve Logo sekmeleri ve bir arama alanı: Büyük başlık, Yığın, Daktilo, Kelime kelime, Zarif, Çerçeve, Neon, Parazit, Çıkartma, Alıntı, Fosforlu ve Yükselen blok" width="640"></div>
 
 Ayarlar › Özellikler'de Dosyalar penceresinin altında kendi düğmesi var.
 
@@ -272,7 +278,7 @@ Mac'inden hiçbir şey çıkmaz. Tek ağ istekleri GitHub Releases'teki güncell
 curl -fsSL https://raw.githubusercontent.com/firewallstudio/Missing/main/install.sh | bash
 ```
 
-Betik son sürümü indirir, sadece Missing sertifikasıyla imzalıysa kurar ve **Uygulamalar** klasörüne koyar. Ya da [Releases](https://github.com/firewallstudio/Missing/releases/latest) sayfasından `Missing.zip`'i indirip `Missing.app`'i **Uygulamalar** klasörüne sürükle.
+Betik son sürümü indirir, sadece Missing sertifikasıyla imzalıysa kurar ve **Uygulamalar** klasörüne koyar. Ya da [Releases](https://github.com/firewallstudio/Missing/releases/latest) sayfasından `Missing.zip`'i (yaklaşık 30 MB) indirip `Missing.app`'i **Uygulamalar** klasörüne sürükle.
 
 Missing kendini uygulamanın içinden günceller, her zaman `/Applications`'a kurar ve sadece kendi sertifikasıyla imzalı sürümleri kurar. Aynı anda tek bir Missing çalışır.
 
@@ -295,6 +301,8 @@ Tüm sürümler aynı sertifikayla imzalanır (`signing/Missing.pem`, "Missing C
 Missing, GNU General Public License v3.0 lisanslı açık kaynak Mac temizleyicisi [Mole](https://github.com/tw93/Mole)'nin `V1.75.0` sürümünü (commit `9c8d45c`) içerir. Mole değiştirilmeden eklenmiştir ve ayrı bir program olarak çalışır; Missing'in MIT lisansı onu kapsamaz. Dosyaları, lisansı ve notları bu depoda [`Vendor/mole/`](Vendor/mole/) klasöründe (`LICENSE`, `VERSION`, `README.md`, `THIRD-PARTY.md`), uygulamada `Missing.app/Contents/Resources/mole/` içindedir. Go programları `analyze` ve `status` dahil tam kaynak kodu: <https://github.com/tw93/Mole/tree/V1.75.0>. Missing'in Mole projesiyle bir bağı yoktur ve Mole tarafından onaylanmamıştır.
 
 Mouse özelliği LinearMouse'tan (MIT) uyarlanan teknikler kullanır; bkz. [`docs/THIRD-PARTY-NOTICES.md`](docs/THIRD-PARTY-NOTICES.md).
+
+28 geçiş sesi Missing için, ses efektlerini kodla sentezleyen açık kaynak bir araç olan [earshot](https://github.com/Leonxlnx/earshot) (MIT) ile üretildi; ondan hiçbir ses dosyası kopyalanmadı ve earshot uygulamada yer almaz.
 
 ## Lisans
 

@@ -4,6 +4,8 @@ Missing's Mouse feature (`Sources/MouseDevices.swift`, `Sources/MouseEngine.swif
 
 Mos (https://github.com/Caldis/Mos, CC BY-NC 4.0) was studied for behaviour only; no Mos code is included.
 
+Tools used: the B-roll transition sounds in `Resources/sfx/` were rendered for Missing with earshot (https://github.com/Leonxlnx/earshot, MIT), an open-source tool that synthesizes sound effects in code. No audio files were copied from it, and no earshot code is included in Missing.
+
 ## LinearMouse
 
 https://github.com/linearmouse/linearmouse

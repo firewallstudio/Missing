@@ -3,15 +3,36 @@ import Foundation
 
 // MARK: - B-roll: geçiş sesleri
 //
-// Her geçiş ailesinin kendi sesi kodla üretilir (ses dosyası yok, hiçbir şey indirilmez ya da sistemden alınmaz):
-// süzülmüş gürültü (hareket eden bant geçiren / alçak geçiren süzgeçler), perde kaymaları, gerektiğinde kısa ton
-// kısmileri, stereo hareket, uçlarda tık bırakmayan yumuşak zarflar. Çıktı her tür için bir kez 48 kHz stereo PCM
-// (24 bit WAV) olarak `BrollPlaceholder.folder/sfx` içine yazılır; o klasör son B-roll düzenleyicisi kapanınca
-// silindiği için dosya yoksa yeniden yazılır. Aynı tür hep aynı örnekleri verir (tohumlu rastgelelik).
-// `peak`: sesin enerjisinin en yüksek olduğu an (30 ms'lik kayan ortalamanın en büyüğü); geçişin ortasına oturur.
+// Sesler geliştirme sırasında earshot ile (https://github.com/Leonxlnx/earshot, MIT; tasarımları saf DSP ya da CC0
+// kayıtlardan çıkarılmış modeller) üretilip AAC (.m4a, 48 kHz stereo, 96 kbit/sn) olarak `Resources/sfx/` içinde
+// gelir; build.sh onları uygulamanın Resources klasörüne `sfx/…` olarak kopyalar, `AppResources.bundle` üzerinden
+// okunur. Ses düzeyi: en yüksek anlık (400 ms) yükseklik -16 LUFS, örnek tepesi en çok -1,5 dBFS.
+// Süre ve `peak` (sesin enerjisinin en yüksek olduğu an: 30 ms'lik kayan ortalamanın en büyüğü, geçişin ortasına
+// oturur) gönderilen dosyanın AVFoundation ile çözülmüş hâlinden ölçülmüştür (AAC'nin başlangıç gecikmesi dosyadaki
+// bilgiyle düşülür; ölçüm bunu doğruladı). Paketteki dosya yoksa ilk dokuz tür için eski çalışma anı sentezleyicisi
+// devreye girer (`BrollPlaceholder.folder/sfx` içine WAV yazar); dosyası olmayan yeni türler sunulmaz.
+
+enum BrollSFXGroup: String, CaseIterable, Identifiable {
+    case whooshes, hits, risers, textures
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .whooshes: return L("Vuşlar")
+        case .hits: return L("Vuruşlar")
+        case .risers: return L("Yükselişler")
+        case .textures: return L("Dokular")
+        }
+    }
+}
 
 enum BrollSFXKind: String, CaseIterable, Identifiable, Equatable {
+    // 4.8.0'ın türleri (çalışma anı sentezleyicisi bunlar için yedek)
     case whoosh, whip, burn, flash, glitch, riser, swirl, shimmer, breath
+    // 4.9.0
+    case whoosh2, softWhoosh, deepWhoosh, whip2, fastSwish, reverse, whooshHit
+    case impact, impact2, subDrop, shutter, pop, click
+    case swooshIn, tapeStop
+    case glitch2, flutter, shimmer2, sparkle
 
     var id: String { rawValue }
 
@@ -26,6 +47,53 @@ enum BrollSFXKind: String, CaseIterable, Identifiable, Equatable {
         case .swirl: return L("Girdap")
         case .shimmer: return L("Parıltı")
         case .breath: return L("Nefes")
+        case .whoosh2: return L("Vuş 2")
+        case .softWhoosh: return L("Yumuşak vuş")
+        case .deepWhoosh: return L("Derin vuş")
+        case .whip2: return L("Kırbaç 2")
+        case .fastSwish: return L("Hızlı savuruş")
+        case .reverse: return L("Ters vuş")
+        case .whooshHit: return L("Vuşlu darbe")
+        case .impact: return L("Darbe")
+        case .impact2: return L("Darbe 2")
+        case .subDrop: return L("Bas düşüşü")
+        case .shutter: return L("Deklanşör")
+        case .pop: return L("Pop")
+        case .click: return L("Tık")
+        case .swooshIn: return L("Gelen vuş")
+        case .tapeStop: return L("Bant durması")
+        case .glitch2: return L("Glitch 2")
+        case .flutter: return L("Film çırpıntısı")
+        case .shimmer2: return L("Parıltı 2")
+        case .sparkle: return L("Işıltı")
+        }
+    }
+
+    var group: BrollSFXGroup {
+        switch self {
+        case .whoosh, .whoosh2, .softWhoosh, .deepWhoosh, .whip, .whip2, .fastSwish, .swirl, .reverse, .whooshHit, .breath:
+            return .whooshes
+        case .impact, .impact2, .subDrop, .flash, .shutter, .pop, .click: return .hits
+        case .riser, .swooshIn, .tapeStop: return .risers
+        case .burn, .flutter, .glitch, .glitch2, .shimmer, .shimmer2, .sparkle: return .textures
+        }
+    }
+
+    /// Çalışma anı sentezleyicisinde karşılığı var mı (paketteki dosya yoksa yedek)
+    var hasFallback: Bool {
+        switch self {
+        case .whoosh, .whip, .burn, .flash, .glitch, .riser, .swirl, .shimmer, .breath: return true
+        default: return false
+        }
+    }
+
+    /// Aynı sesin ikinci çekimi (otomatik seçimde geçişten geçişe sırayla kullanılır)
+    var secondTake: BrollSFXKind? {
+        switch self {
+        case .whoosh: return .whoosh2
+        case .whip: return .whip2
+        case .glitch: return .glitch2
+        default: return nil   // parıltının ikinci çekimi film yanığının sesi oldu: ışık sızması hep ilkini alır
         }
     }
 }
@@ -37,7 +105,9 @@ enum BrollSFX {
         switch t {
         case .cut: return nil
         case .dissolve: return .breath
-        case .burn: return .burn
+        // Film yanığı 4.9'da sıcak bir ışık süpürmesi: çıtırtılı "Film yanığı" sesi yerine parlak, havadar bir
+        // süpürme (shine/sweep; ortasında tepe). Film yanığı sesi menüde seçilebilir kalır
+        case .burn: return .shimmer2
         case .seamless: return .whoosh
         case .whip: return .whip
         case .zoom: return .riser
@@ -48,15 +118,78 @@ enum BrollSFX {
         }
     }
 
+    /// Otomatik ses, geçişin sırasıyla: tek sıradakiler ikinci çekimi alır (varsa), art arda aynı ses duyulmasın.
+    /// Film yanığı → Parıltı 2 olduğundan parıltının ikinci çekimi yok (ışık sızmasıyla karışmasın)
+    static func kind(for t: BrollTransitionKind, index: Int) -> BrollSFXKind? {
+        guard let k = kind(for: t) else { return nil }
+        if index % 2 == 1, let second = k.secondTake, bundledURL(second) != nil { return second }
+        return k
+    }
+
+    /// Menüde sunulan sesler (dosyası paketteki ya da yedeği olanlar), sırayla
+    static var offered: [BrollSFXKind] { BrollSFXKind.allCases.filter { $0.hasFallback || bundledURL($0) != nil } }
+    static func offered(in g: BrollSFXGroup) -> [BrollSFXKind] { offered.filter { $0.group == g } }
+
+    /// Paketteki dosyaların ölçülmüş süresi ve tepe anı (48 kHz örnek; AVURLAsset izinin timeRange süresi ve
+    /// AVAssetReader ile çözülmüş sesin enerji tepesi). Dosyalar yenilenince yeniden ölçülmeli (agent-burnsfx/sfx3)
+    static let bundled: [BrollSFXKind: (frames: Int64, peak: Int64)] = [
+        .whoosh: (42526, 21986),
+        .whip: (24993, 10794),
+        .burn: (70243, 12756),
+        .flash: (40161, 16208),
+        .glitch: (34489, 32459),
+        .riser: (32004, 19239),
+        .swirl: (76324, 22549),
+        .shimmer: (63058, 18200),
+        .breath: (59674, 35586),
+        .whoosh2: (52254, 19376),
+        .softWhoosh: (47207, 25505),
+        .deepWhoosh: (66659, 28678),
+        .whip2: (25178, 3407),
+        .fastSwish: (16302, 7406),
+        .reverse: (57845, 45510),
+        .whooshHit: (48501, 7296),
+        .impact: (31206, 9114),
+        .impact2: (39898, 8537),
+        .subDrop: (47882, 11592),
+        .shutter: (19298, 5533),
+        .pop: (14400, 2622),
+        .click: (14400, 988),
+        .swooshIn: (53457, 40914),
+        .tapeStop: (51266, 2051),
+        .glitch2: (31308, 18784),
+        .flutter: (40842, 15576),
+        .shimmer2: (75072, 32606),
+        .sparkle: (38094, 2315),
+    ]
+
+    static func bundledURL(_ k: BrollSFXKind) -> URL? {
+        guard bundled[k] != nil else { return nil }
+        // Bundle yolu önbelleğe alır: dosya sonradan silinmişse de yol dönerdi
+        guard let url = AppResources.bundle.url(forResource: k.rawValue, withExtension: "m4a", subdirectory: "sfx"),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
     private static let lock = NSLock()
     nonisolated(unsafe) private static var info: [BrollSFXKind: (frames: Int, peak: Int)] = [:]
 
     static var folder: URL { BrollPlaceholder.folder.appendingPathComponent("sfx", isDirectory: true) }
 
-    /// Synthesized sound as a file (48 kHz stereo PCM), written once per kind into
-    /// `BrollPlaceholder.folder` + "/sfx"; rewritten if the file is gone. `peak`: the moment inside the
+    /// The sound of a kind as a file: the bundled .m4a, else (first nine kinds) a synthesized 48 kHz stereo WAV
+    /// written once into `BrollPlaceholder.folder` + "/sfx" (rewritten if gone). `peak`: the moment inside the
     /// file that belongs on the middle of the transition. Thread safe.
     static func file(_ k: BrollSFXKind) -> (url: URL, duration: CMTime, peak: CMTime)? {
+        if let url = bundledURL(k), let m = bundled[k] {
+            return (url, CMTime(value: m.frames, timescale: CMTimeScale(sampleRate)),
+                    CMTime(value: m.peak, timescale: CMTimeScale(sampleRate)))
+        }
+        return synthesizedFile(k)
+    }
+
+    /// Yedek: çalışma anında üretilen ses (yalnız 4.8.0'ın dokuz türü)
+    static func synthesizedFile(_ k: BrollSFXKind) -> (url: URL, duration: CMTime, peak: CMTime)? {
+        guard k.hasFallback else { return nil }
         lock.lock(); defer { lock.unlock() }
         let url = folder.appendingPathComponent("\(k.rawValue)-1.wav")
         let fm = FileManager.default
@@ -64,7 +197,7 @@ enum BrollSFX {
             return (url, CMTime(value: CMTimeValue(i.frames), timescale: CMTimeScale(sampleRate)),
                     CMTime(value: CMTimeValue(i.peak), timescale: CMTimeScale(sampleRate)))
         }
-        let s = synthesize(k)
+        guard let s = synthesize(k) else { return nil }
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let tmp = folder.appendingPathComponent("\(k.rawValue)-\(UUID().uuidString).tmp.wav")
         guard write(s.left, s.right, to: tmp) else { try? fm.removeItem(at: tmp); return nil }
@@ -113,7 +246,7 @@ enum BrollSFX {
 
     // MARK: Sentez
 
-    static func synthesize(_ k: BrollSFXKind) -> (left: [Float], right: [Float]) {
+    static func synthesize(_ k: BrollSFXKind) -> (left: [Float], right: [Float])? {
         var s: Synth
         switch k {
         case .whoosh: s = whoosh()
@@ -125,6 +258,7 @@ enum BrollSFX {
         case .swirl: s = swirl()
         case .shimmer: s = shimmer()
         case .breath: s = breath()
+        default: return nil
         }
         // Yumuşak türler biraz daha kısık (hepsi -6 dBFS'te nefes de flaş kadar yüksek olurdu)
         let target: Double

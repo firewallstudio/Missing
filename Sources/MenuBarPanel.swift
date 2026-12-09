@@ -209,7 +209,7 @@ struct MenuBarView: View {
         return l.sectionOrder.filter { s in
             guard l.isOn(section: s), s.isAvailable else { return false }
             switch s {
-            case .monitors: return !monitors.displays.isEmpty
+            case .monitors: return !monitors.displays.isEmpty || !monitors.parked.isEmpty
             case .quick: return !shownTiles.isEmpty
             default: return true
             }

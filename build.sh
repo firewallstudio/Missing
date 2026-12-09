@@ -133,6 +133,36 @@ cat > "$TILE/Contents/Info.plist" <<PLIST
 PLIST
 
 BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+
+# Missing Video: video düzenleyici ayrı program. Çalıştırılabilir dosya Missing'inkinin kopyası; paketin yerinden
+# (Contents/Helpers/…app) düzenleyici kipinde açılır (Sources/VideoApp.swift). Kendi simgesi: tools/make-video-icon.sh
+HELPER="$APP/Contents/Helpers/Missing Video.app"
+HELPER_ID="$ID.video"
+mkdir -p "$HELPER/Contents/MacOS" "$HELPER/Contents/Resources"
+cp "$BUILD/$EXE" "$HELPER/Contents/MacOS/Missing Video"
+chmod +x "$HELPER/Contents/MacOS/Missing Video"
+mv "$APP/Contents/Resources/VideoAppIcon.icns" "$HELPER/Contents/Resources/VideoAppIcon.icns"
+cat > "$HELPER/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>$HELPER_ID</string>
+  <key>CFBundleName</key><string>Missing Video</string>
+  <key>CFBundleDisplayName</key><string>Missing Video</string>
+  <key>CFBundleExecutable</key><string>Missing Video</string>
+  <key>CFBundleIconFile</key><string>VideoAppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>
+PLIST
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -173,13 +203,16 @@ if [[ -n "${SIGN_IDENTITY:-}" ]]; then
   echo "▶ İmzalanıyor (sertifika)..."
   codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$TILE"
   for p in analyze status; do codesign --force --sign "$SIGN_IDENTITY" --identifier "$ID.mole.$p" --timestamp=none "$MOLE/bin/$p-go"; done
+  codesign --force --sign "$SIGN_IDENTITY" --identifier "$HELPER_ID" --timestamp=none "$HELPER"   # içten dışa: önce yardımcı
   codesign --force --sign "$SIGN_IDENTITY" --identifier "$ID" --timestamp=none "$APP"
 else
   codesign --force --sign - "$TILE"
   for p in analyze status; do codesign --force --sign - --identifier "$ID.mole.$p" "$MOLE/bin/$p-go"; done
+  codesign --force --sign - --identifier "$HELPER_ID" "$HELPER"
   codesign --force --sign - --identifier "$ID" "$APP"
 fi
-codesign --verify --strict "$APP" && echo "✔ İmza tamam"
+{ codesign --verify --strict "$HELPER" && codesign --verify --deep --strict "$APP"; } || { echo "❌ İmza doğrulanamadı"; exit 1; }
+echo "✔ İmza tamam"
 
 if [[ $INSTALL == 1 ]]; then
   # Eski uygulamalar aynı kısayolları yakalamaya çalışmasın

@@ -523,6 +523,9 @@ struct MonitorProfile: Codable, Equatable {
     /// Destek için: ham yetenek dizesi (kısaltılmış)
     var capabilities: String?
     var volume: MonitorVolumeMode = .auto
+    /// Missing başka girişe geçirince ekranı kapalı say (macOS çıkarılmış görür); varsayılan kapalı.
+    /// Eski profillerde alan yok: false okunur (sürüm artmaz, göç gerekmez).
+    var parkOnOtherInput = false
 
     init(name: String, method: InputMethod, inputs: [MonitorInput], macInput: Int?, identifiedAt: Date,
          estimated: Bool, capabilities: String?) {
@@ -535,7 +538,8 @@ struct MonitorProfile: Codable, Equatable {
         self.capabilities = capabilities.map { String($0.prefix(MonitorProfile.capabilitiesCap)) }
     }
 
-    private enum K: String, CodingKey { case version, name, method, triedMethods, inputs, macInput, identifiedAt, estimated, capabilities, volume }
+    private enum K: String, CodingKey { case version, name, method, triedMethods, inputs, macInput, identifiedAt, estimated, capabilities, volume,
+                                    parkOnOtherInput }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         version = (try? c.decodeIfPresent(Int.self, forKey: .version)) ?? 1
@@ -549,6 +553,7 @@ struct MonitorProfile: Codable, Equatable {
         estimated = (try? c.decodeIfPresent(Bool.self, forKey: .estimated)) ?? false
         capabilities = try? c.decodeIfPresent(String.self, forKey: .capabilities)
         if let v = try? c.decodeIfPresent(String.self, forKey: .volume), let vv = MonitorVolumeMode(rawValue: v) { volume = vv }
+        parkOnOtherInput = (try? c.decodeIfPresent(Bool.self, forKey: .parkOnOtherInput)) ?? false
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: K.self)
@@ -562,6 +567,7 @@ struct MonitorProfile: Codable, Equatable {
         try c.encode(estimated, forKey: .estimated)
         try c.encodeIfPresent(capabilities, forKey: .capabilities)
         try c.encode(volume.rawValue, forKey: .volume)
+        try c.encode(parkOnOtherInput, forKey: .parkOnOtherInput)
     }
 
     /// Ayarlar'daki liste: kaldırılmamış girişler
