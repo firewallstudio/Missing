@@ -2,6 +2,19 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.7.0
+
+- B-roll video: select pictures and videos in Files, right-click › Create B-roll Video… and Missing edits a short video with transitions, all offline on your Mac
+- Ten transitions or Mixed, with live previews (Burn, Seamless, Whip pan, Glitch, Light leak…), horizontal, vertical or square, and three paces; stills slowly zoom or pan, videos give their best few seconds and speed up into transitions
+- The B-roll opens in the editor clip by clip: change a transition and its length, a clip's speed, a still's duration and motion, add or remove clips, reshuffle, turn clip audio on or off; Save writes B-roll.mp4 next to the first file
+- Volume in the menu bar panel: a slider and a mute button for the output you hear; turn it on or off and reorder it in Settings › Menu Bar like the other sections
+- When sound plays through a monitor over HDMI or DisplayPort, the keyboard's volume keys change the monitor's own volume, with a small on-screen indicator (⌥⇧ for small steps)
+- ⌥ + scroll wheel zooms like a two-finger pinch in Google Chrome and in the Files window
+- Files: ⌘Space opens file search in the current folder
+- Files: rename two or more items at once as name-1, name-2, …, keeping extensions; ⌘Z undoes it in one step
+- Files: the status bar shows free space correctly on external disks and the size of the current folder; the sidebar shows each disk's free space
+- README: a B-roll section and new images
+
 ## 4.6.0
 
 - External displays: remove inputs you never use and add an input the display didn't report (for example USB-C)

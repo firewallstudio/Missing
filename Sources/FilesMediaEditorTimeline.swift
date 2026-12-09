@@ -195,9 +195,11 @@ private final class FilesMediaThumb: NSObject {
         var x = Self.padL
         let origKey = p.original.fileKey
         for (i, s) in p.segments.enumerated() {
-            let d = max(0, s.duration.seconds)
+            // B-roll: hız ve geçiş yarıları uygulanmış görünen süre
+            let d = max(0, p.timelineDuration(at: i).seconds)
             let w = CGFloat(d) * pps
-            out.append(Seg(id: s.id, index: i, start: t, dur: d, x0: x, x1: x + w, segment: s, added: s.source.fileKey != origKey))
+            out.append(Seg(id: s.id, index: i, start: t, dur: d, x0: x, x1: x + w, segment: s,
+                           added: !p.isBroll && s.source.fileKey != origKey))
             t += d
             x += w + Self.gap
         }
@@ -434,6 +436,7 @@ private final class FilesMediaThumb: NSObject {
             guard r.insetBy(dx: -4, dy: 0).intersects(dirtyRect) else { continue }
             drawSegment(s, rect: r, dirty: dirtyRect)
         }
+        if isBroll { drawTransitions(dirtyRect) }
         drawPlus(startPlusRect)
         drawPlus(endPlusRect)
         drawSelection(track)
@@ -505,7 +508,8 @@ private final class FilesMediaThumb: NSObject {
             drawFilmstrip(s, top: filmTop, height: filmH, rect: r, dirty: dirty)
         }
         let waveTop = filmTop + filmH + (filmH > 0 ? 1 : 0)
-        drawWave(s, NSRect(x: r.minX, y: waveTop, width: r.width, height: r.maxY - waveTop), dirty: dirty)
+        let lower = NSRect(x: r.minX, y: waveTop, width: r.width, height: r.maxY - waveTop)
+        if isBroll { drawBrollInfo(s, lower) } else { drawWave(s, lower, dirty: dirty) }
         NSGraphicsContext.restoreGraphicsState()
         // Kenar
         if selected {
@@ -531,8 +535,15 @@ private final class FilesMediaThumb: NSObject {
             }
         }
         guard strip.width > 40 else { return }
-        let text = s.added ? s.segment.source.lastPathComponent + " · " + FilesMediaEditor.clock(s.dur, centis: false)
+        let text: String
+        if isBroll {
+            // B-roll: parçanın kendi süresi (hızdan sonra, geçiş payı düşülmeden), Süre çipiyle aynı biçimde
+            let own = project.flatMap { $0.spans.indices.contains(s.index) ? $0.spans[s.index].content.seconds : nil } ?? s.dur
+            text = s.segment.source.lastPathComponent + " · " + FilesBrollBar.seconds(own)
+        } else {
+            text = s.added ? s.segment.source.lastPathComponent + " · " + FilesMediaEditor.clock(s.dur, centis: false)
                            : FilesMediaEditor.clock(s.dur)
+        }
         let attr: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 9.5, weight: .semibold),
             .foregroundColor: p.nsFG.withAlphaComponent(s.added ? 0.9 : 0.62)]
@@ -663,8 +674,10 @@ private final class FilesMediaThumb: NSObject {
         let orig = s.segment.range
         let r = blockRect(s)
         let edgeX: CGFloat
+        // B-roll: kaynak süresi hızla bölünerek ekrana çevrilir (görselde hız 1)
+        let k = CGFloat(1 / sourcePerTimeline(s))
         if left {
-            let d = CGFloat((tp.range.start - orig.start).seconds) * pps
+            let d = CGFloat((tp.range.start - orig.start).seconds) * pps * k
             edgeX = r.minX + d
             if d > 0 {
                 NSColor.black.withAlphaComponent(0.45).setFill()
@@ -674,7 +687,7 @@ private final class FilesMediaThumb: NSObject {
                 NSRect(x: edgeX, y: r.minY, width: -d, height: r.height).fill()
             }
         } else {
-            let d = CGFloat((tp.range.end - orig.end).seconds) * pps
+            let d = CGFloat((tp.range.end - orig.end).seconds) * pps * k
             edgeX = r.maxX + d
             if d < 0 {
                 NSColor.black.withAlphaComponent(0.45).setFill()
@@ -686,7 +699,7 @@ private final class FilesMediaThumb: NSObject {
         }
         p.nsAccent.setFill()
         NSBezierPath(roundedRect: NSRect(x: edgeX - 2, y: r.minY - 2, width: 4, height: r.height + 4), xRadius: 2, yRadius: 2).fill()
-        let text = FilesMediaEditor.clock(tp.range.duration.seconds)
+        let text = FilesMediaEditor.clock(tp.range.duration.seconds * Double(k))
         let attr: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold),
                                                    .foregroundColor: (p.theme == .windows && p.dark) ? NSColor.black : NSColor.white]
         let sz = (text as NSString).size(withAttributes: attr)
@@ -768,6 +781,10 @@ private final class FilesMediaThumb: NSObject {
     override func mouseDown(with event: NSEvent) {
         guard let ed = editor, project != nil, ed.state.overlay == nil else { return }
         let pt = convert(event.locationInWindow, from: nil)
+        if isBroll, let i = transitionHit(pt) {
+            ed.showTransitionPopover(afterIndex: i, rect: transitionRect(i), in: self)
+            return
+        }
         if startPlusRect.contains(pt) { ed.addClip(atStart: true); return }
         if endPlusRect.contains(pt) { ed.addClip(atStart: false); return }
         if ed.state.isPlaying, pt.y >= Self.rulerH { ed.pause() }
@@ -840,7 +857,8 @@ private final class FilesMediaThumb: NSObject {
     func trimmedRange(_ s: Seg, left: Bool, dx: CGFloat, frame: CMTime) -> CMTimeRange {
         let orig = s.segment.range
         let minDur = max(frame.isValid && frame > .zero ? frame.seconds : 1.0 / 30, 0.05)
-        let d = Double(dx / pps)
+        // B-roll: ekrandaki kayma kaynak süresine hızla çevrilir; görselde kaynak = süre
+        let d = Double(dx / pps) * sourcePerTimeline(s)
         if left {
             let ns = max(0, min(orig.end.seconds - minDur, orig.start.seconds + d))
             return CMTimeRange(start: CMTime(seconds: ns, preferredTimescale: 600), end: orig.end)
@@ -897,7 +915,7 @@ private final class FilesMediaThumb: NSObject {
 
     private func droppedURLs(_ info: NSDraggingInfo) -> [URL] {
         let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return urls.filter { FilesMediaEditor.canEdit($0) }
+        return urls.filter { editor?.canInsert($0) ?? FilesMediaEditor.canEdit($0) }
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
@@ -925,6 +943,117 @@ private final class FilesMediaThumb: NSObject {
         guard !urls.isEmpty, let ed = editor else { return false }
         ed.insert(urls, at: i)
         return true
+    }
+
+    // MARK: B-roll: geçiş işaretleri ve parça bilgisi
+
+    var isBroll: Bool { project?.isBroll ?? false }
+
+    /// Kaynak süresi / görünen süre (hızın ortalaması; görselde 1)
+    func sourcePerTimeline(_ s: Seg) -> Double {
+        guard let p = project, p.isBroll, s.segment.clip?.isStill == false, p.spans.indices.contains(s.index) else { return 1 }
+        let c = p.spans[s.index].content.seconds
+        return c > 0 ? s.segment.range.duration.seconds / c : 1
+    }
+
+    /// `i` ile `i + 1` arasındaki geçişin işareti
+    func transitionRect(_ i: Int) -> NSRect {
+        let (top, h) = filmRect
+        let bx = boundaryX(i + 1)
+        let cy = h > 0 ? top + h / 2 : trackRect.midY
+        return NSRect(x: bx - 11, y: cy - 11, width: 22, height: 22)
+    }
+
+    func transitionHit(_ pt: NSPoint) -> Int? {
+        guard segs.count > 1 else { return nil }
+        for i in 0..<(segs.count - 1) where transitionRect(i).insetBy(dx: -3, dy: -3).contains(pt) { return i }
+        return nil
+    }
+
+    private static var symbolCache: [String: NSImage] = [:]
+
+    private func symbol(_ name: String, _ color: NSColor, size: CGFloat) -> NSImage? {
+        let key = "\(name)#\(color.description)#\(size)"
+        if let i = Self.symbolCache[key] { return i }
+        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: size, weight: .semibold)) else { return nil }
+        let img = NSImage(size: base.size, flipped: false) { r in
+            base.draw(in: r)
+            color.set()
+            r.fill(using: .sourceAtop)
+            return true
+        }
+        Self.symbolCache[key] = img
+        return img
+    }
+
+    private func drawTransitions(_ dirty: NSRect) {
+        guard let p = project, segs.count > 1 else { return }
+        let t = trackRect
+        for i in 0..<(segs.count - 1) {
+            let r = transitionRect(i)
+            guard r.insetBy(dx: -200, dy: 0).intersects(dirty), p.spans.indices.contains(i) else { continue }
+            let span = p.spans[i]
+            let kind = span.outT > .zero ? span.outKind : (p.segments[i].clip?.transition.kind ?? .cut)
+            // Bindirme: geçişin iki yanı
+            if span.outT > .zero {
+                let half = CGFloat(span.outT.seconds / 2) * pps
+                let band = NSRect(x: r.midX - half, y: t.minY + Self.stripH, width: half * 2, height: t.height - Self.stripH)
+                palette.nsAccent.withAlphaComponent(palette.dark ? 0.18 : 0.13).setFill()
+                NSBezierPath(roundedRect: band, xRadius: 3, yRadius: 3).fill()
+            }
+            let selected = editor?.popoverTransitionIndex == i
+            let fill: NSColor = selected ? palette.nsAccent : (palette.dark ? NSColor(white: 0.16, alpha: 0.96) : NSColor(white: 0.98, alpha: 0.97))
+            fill.setFill()
+            let circle = NSBezierPath(ovalIn: r)
+            circle.fill()
+            (selected ? palette.nsAccent : palette.nsFG.withAlphaComponent(kind == .cut ? 0.25 : 0.45)).setStroke()
+            circle.lineWidth = 1
+            circle.stroke()
+            let color: NSColor = selected ? .white : (kind == .cut ? palette.nsFG.withAlphaComponent(0.55) : palette.brollInk)
+            if let img = symbol(kind.symbol, color, size: 9.5) {
+                let s = img.size
+                img.draw(in: NSRect(x: r.midX - s.width / 2, y: r.midY - s.height / 2, width: s.width, height: s.height),
+                         from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
+        }
+    }
+
+    /// Alt şerit: video → hız eğrisi ve hız adı; görsel → hareketi
+    private func drawBrollInfo(_ s: Seg, _ r: NSRect) {
+        guard r.height > 6, r.width > 8, let clip = s.segment.clip else { return }
+        let attr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9.5, weight: .medium),
+                                                   .foregroundColor: palette.nsFG.withAlphaComponent(0.62)]
+        var label: String
+        if clip.isStill {
+            label = clip.motion.title
+            if let img = symbol(clip.motion.symbol, palette.nsFG.withAlphaComponent(0.6), size: 8.5), r.width > 24 {
+                img.draw(in: NSRect(x: r.minX + 6, y: r.midY - img.size.height / 2, width: img.size.width, height: img.size.height),
+                         from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
+        } else {
+            label = clip.speed.title
+            // Hız eğrisi: 0,25×…4× logaritmik
+            let path = NSBezierPath()
+            let n = max(2, Int(r.width / 4))
+            let base = clip.rampBase.duration.seconds > 0 ? clip.rampBase : s.segment.range
+            for k in 0...n {
+                let f = Double(k) / Double(n)
+                let srcT = s.segment.range.start.seconds + s.segment.range.duration.seconds * f
+                let x = (srcT - base.start.seconds) / max(base.duration.seconds, 1e-6)
+                let v = clip.speed.curve == .constant ? clip.speed.rate : clip.speed.curve.speed(at: max(0, min(1, x)))
+                let y = r.maxY - 3 - CGFloat((log2(v) + 2) / 4) * (r.height - 6)
+                let px = r.minX + 2 + CGFloat(f) * (r.width - 4)
+                if k == 0 { path.move(to: NSPoint(x: px, y: y)) } else { path.line(to: NSPoint(x: px, y: y)) }
+            }
+            palette.brollInk.withAlphaComponent(clip.speed.isNormal ? 0.35 : 0.85).setStroke()
+            path.lineWidth = 1.5
+            path.stroke()
+        }
+        guard r.width > 60 else { return }
+        let tx = r.minX + (clip.isStill ? 20 : 6)
+        (label as NSString).draw(with: NSRect(x: tx, y: r.midY - 6, width: r.maxX - tx - 4, height: 13),
+                                 options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attr)
     }
 
     // MARK: Deneme düzeneği için

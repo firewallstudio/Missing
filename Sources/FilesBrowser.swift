@@ -893,7 +893,11 @@ import Quartz
         }
         menu.addItem(.separator())
         add(L("Quick Look"), #selector(FilesWindowController.toggleQuickLook(_:)))
-        if sel.count == 1 { add(L("Yeniden adlandır"), #selector(FilesWindowController.renameSelection(_:))) }
+        if sel.count == 1 {
+            add(L("Yeniden adlandır"), #selector(FilesWindowController.renameSelection(_:)))
+        } else {
+            add(FilesRenameMenuTarget.title(for: sel.count), #selector(FilesWindowController.renameItems(_:)))
+        }
         add(L("Çoğalt"), #selector(FilesWindowController.duplicateSelection(_:)))
         add(L("Kopyala"), #selector(FilesWindowController.copy(_:)))
         add(L("Yolu kopyala"), #selector(FilesWindowController.copyPath(_:)))
@@ -901,6 +905,8 @@ import Quartz
         menu.addItem(FilesShare.menuItem(for: sel.map(\.url), window: window) { [weak self] u in self?.screenFrame(of: u) })
         menu.addItem(.separator())
         FilesQuickActions.menuItems(for: sel, controller: owner).forEach(menu.addItem)
+        // En az iki görsel / video seçiliyse (özellik açıkken)
+        if FilesBrollMenuTarget.available(sel.map(\.url)) { menu.addItem(FilesBrollMenuTarget.menuItem()) }
         menu.addItem(.separator())
         if sel.allSatisfy(\.opensAsFolder) {
             add(L("Kenar çubuğuna ekle"), #selector(FilesWindowController.pinSelection(_:)))
@@ -1117,7 +1123,7 @@ final class FilesTableView: FilesHoverTable {
         let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
         switch e.keyCode {
         case 36 where mods.isEmpty, 76 where mods.isEmpty:   // Return: yeniden adlandır
-            if selectedRowIndexes.count == 1 { owner?.owner?.renameSelection(nil) } else { NSSound.beep() }
+            if selectedRowIndexes.count >= 1 { owner?.owner?.renameItems(nil) } else { NSSound.beep() }
         case 49 where mods.isEmpty && owner?.isTypeSelecting == true:
             _ = owner?.typeSelect(e)
         case 49 where mods.isEmpty:   // Boşluk: Quick Look
@@ -1380,7 +1386,7 @@ final class FilesCollectionView: NSCollectionView {
         let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
         switch e.keyCode {
         case 36 where mods.isEmpty, 76 where mods.isEmpty:
-            if selectionIndexPaths.count == 1 { owner?.owner?.renameSelection(nil) } else { NSSound.beep() }
+            if selectionIndexPaths.count >= 1 { owner?.owner?.renameItems(nil) } else { NSSound.beep() }
         case 49 where mods.isEmpty && owner?.isTypeSelecting == true:
             _ = owner?.typeSelect(e)
         case 49 where mods.isEmpty:

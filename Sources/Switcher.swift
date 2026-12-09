@@ -707,6 +707,13 @@ let tapCallback: CGEventTapCallBack = { _, type, event, _ in
         if let t = gSwitcherTap { CGEvent.tapEnable(tap: t, enable: true) }
         return pass
     }
+    // Medya tuşları (NX_SYSDEFINED): burada, ana iş parçacığına sormadan karar verilir. Yalnız ses
+    // monitörden çıkarken ses tuşları yutulur; geri kalan her şey (oynat, parlaklık…) hemen geçer.
+    if type.rawValue == VolumeKeyTap.systemDefinedType {
+        return VolumeKeyTap.handle(event) ? nil : pass
+    }
+    // ⌥ + tekerlek: ⌥ durumu (kaydırma yakalayıcısını açar / kapar, bırakınca hareketi bitirir); yutmaz
+    if type == .flagsChanged { OptionZoom.flagsChanged(event.flags) }
     let code = event.getIntegerValueField(.keyboardEventKeycode)
     let flags = event.flags
     if Thread.isMainThread {
@@ -826,7 +833,7 @@ let perfLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.firewallstu
     func start() {
         guard tap == nil else { return }
         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]
-        let mask = types.reduce(0) { $0 | (1 << $1.rawValue) }
+        let mask = types.reduce(0) { $0 | (1 << $1.rawValue) } | VolumeKeyTap.mask   // + medya tuşları
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                         eventsOfInterest: CGEventMask(mask), callback: tapCallback, userInfo: nil) else { return }
         tap = t

@@ -612,7 +612,8 @@ private struct HostedMenuView: NSViewRepresentable {
         case "openSelection:": return "arrow.up.forward.app"
         case "openSelectionInTab:": return "plus.rectangle.on.rectangle"
         case "toggleQuickLook:": return "eye"
-        case "renameSelection:": return "pencil"
+        case "renameSelection:", "renameItems:": return "pencil"
+        case "makeBroll:": return "film.stack"
         case "duplicateSelection:": return "plus.square.on.square"
         case "cut:": return "scissors"
         case "copy:": return "doc.on.doc"
@@ -646,7 +647,9 @@ private struct HostedMenuView: NSViewRepresentable {
     static func quickBarItems(in items: [NSMenuItem]) -> [NSMenuItem] {
         let order = ["cut:", "copy:", "paste:", "renameSelection:", "trashSelection:"]
         let found = order.compactMap { sel in
-            items.first { !$0.isHidden && $0.view == nil && $0.submenu == nil && name($0) == sel }
+            // Birden çok seçiliyken toplu yeniden adlandırma da aynı düğmede
+            items.first { !$0.isHidden && $0.view == nil && $0.submenu == nil
+                          && (name($0) == sel || (sel == "renameSelection:" && name($0) == "renameItems:")) }
         }
         return found.count >= 2 ? found : []
     }
@@ -663,7 +666,7 @@ private struct HostedMenuView: NSViewRepresentable {
         }
         switch name(item) {
         case "toggleQuickLook:": return "Space"
-        case "renameSelection:": return "↩"
+        case "renameSelection:", "renameItems:": return "↩"
         case "duplicateSelection:": return "⌘D"
         case "copy:": return "⌘C"
         case "copyPath:": return "⌥⌘C"

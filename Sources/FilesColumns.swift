@@ -426,7 +426,7 @@ final class FilesColumnTable: FilesHoverTable {
         case 123 where mods.isEmpty: owner?.moveLeft(from: self)
         case 124 where mods.isEmpty: owner?.moveRight(from: self)
         case 36 where mods.isEmpty, 76 where mods.isEmpty:   // Return: yeniden adlandır
-            if selectedRowIndexes.count == 1 { owner?.browser?.owner?.renameSelection(nil) } else { NSSound.beep() }
+            if selectedRowIndexes.count >= 1 { owner?.browser?.owner?.renameItems(nil) } else { NSSound.beep() }
         case 49 where mods.isEmpty:   // Boşluk: Quick Look
             owner?.browser?.owner?.toggleQuickLook(nil)
         default:

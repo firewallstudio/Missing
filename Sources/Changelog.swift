@@ -16,6 +16,28 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.7.0", items: [
+            ("B-roll video: Dosyalar'da görsel ve videoları seç, sağ tıkla › B-roll video oluştur…; Missing geçişli kısa bir video kurgular, hepsi internetsiz, Mac'inde",
+             "B-roll video: select pictures and videos in Files, right-click › Create B-roll Video… and Missing edits a short video with transitions, all offline on your Mac"),
+            ("Canlı önizlemeli on geçiş ya da Karışık (Yanma, Kesintisiz, Hızlı kaydırma, Glitch, Işık sızması…), yatay, dikey ya da kare biçim ve üç tempo; görseller yavaşça yakınlaşır ya da kayar, videoların en iyi birkaç saniyesi alınır ve geçişlere hızlanarak girer",
+             "Ten transitions or Mixed, with live previews (Burn, Seamless, Whip pan, Glitch, Light leak…), horizontal, vertical or square, and three paces; stills slowly zoom or pan, videos give their best few seconds and speed up into transitions"),
+            ("B-roll düzenleyicide klip klip açılır: geçişi ve süresini, klibin hızını, görselin süresini ve hareketini değiştir, klip ekle ya da çıkar, yeniden karıştır, klip seslerini aç ya da kapat; Kaydet ilk dosyanın yanına B-roll.mp4 yazar",
+             "The B-roll opens in the editor clip by clip: change a transition and its length, a clip's speed, a still's duration and motion, add or remove clips, reshuffle, turn clip audio on or off; Save writes B-roll.mp4 next to the first file"),
+            ("Menü çubuğu panelinde Ses düzeyi: duyduğun çıkış için kaydırıcı ve sessiz düğmesi; diğer bölümler gibi Ayarlar › Menü Çubuğu'ndan açılır, kapanır ve sıralanır",
+             "Volume in the menu bar panel: a slider and a mute button for the output you hear; turn it on or off and reorder it in Settings › Menu Bar like the other sections"),
+            ("Ses HDMI ya da DisplayPort ile bir monitörden çıkarken klavyenin ses tuşları monitörün kendi sesini değiştirir, ekranda küçük bir gösterge çıkar (⌥⇧ ile küçük adımlar)",
+             "When sound plays through a monitor over HDMI or DisplayPort, the keyboard's volume keys change the monitor's own volume, with a small on-screen indicator (⌥⇧ for small steps)"),
+            ("⌥ + fare tekerleği Google Chrome'da ve Dosyalar penceresinde trackpad'de iki parmakla kıstırır gibi yakınlaştırır",
+             "⌥ + scroll wheel zooms like a two-finger pinch in Google Chrome and in the Files window"),
+            ("Dosyalar: ⌘Space dosya aramayı bulunduğun klasörde açar",
+             "Files: ⌘Space opens file search in the current folder"),
+            ("Dosyalar: iki ya da daha çok öğeyi tek seferde ad-1, ad-2, … diye yeniden adlandır, uzantılar korunur; ⌘Z hepsini tek adımda geri alır",
+             "Files: rename two or more items at once as name-1, name-2, …, keeping extensions; ⌘Z undoes it in one step"),
+            ("Dosyalar: durum çubuğu harici disklerde boş alanı doğru gösterir ve bulunduğun klasörün boyutunu yazar; kenar çubuğunda her diskin boş alanı görünür",
+             "Files: the status bar shows free space correctly on external disks and the size of the current folder; the sidebar shows each disk's free space"),
+            ("README'de B-roll bölümü ve yeni görseller",
+             "README: a B-roll section and new images"),
+        ]),
         ChangelogEntry(version: "4.6.0", items: [
             ("Harici monitörler: hiç kullanmadığın girişleri kaldır, monitörün bildirmediği bir girişi ekle (örneğin USB-C)",
              "External displays: remove inputs you never use and add an input the display didn't report (for example USB-C)"),

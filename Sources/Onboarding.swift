@@ -32,7 +32,21 @@ enum Onboarding {
         if CaptureSettings.enabled || TileSettings.enabled || FeatureID.snapBar.isOn { return true }
         if FileSearchSettings.enabled { return true }
         if FeatureID.finderDock.isOn { return true }   // Dock'taki Finder tıklamasını yakalar
-        return DockDragSettings.enabled || FinderMouseNav.enabled
+        let others = DockDragSettings.enabled || FinderMouseNav.enabled
+        return needsAccessibility(others: others,
+                                  volumeKeysOn: FeatureID.monitorVolumeKeys.isOn,   // ses tuşlarını yakalar (monitör sesi)
+                                  optionZoomOn: FeatureID.optionZoom.isOn,          // ⌥ + tekerleği yakalar
+                                  defaults: d)
+    }
+
+    /// Ses tuşları ve ⌥ + tekerlek yalnız elle açıldıysa (anahtar kayıtlı ve true) izin ister; yalnız varsayılanla
+    /// açıkken izin varsa çalışır, yoksa sessiz kalır (güncellemeden sonra kimseye yeni izin sorulmasın)
+    static func needsAccessibility(others: Bool, volumeKeysOn: Bool, optionZoomOn: Bool, defaults: UserDefaults) -> Bool {
+        if others { return true }
+        func explicit(_ key: String) -> Bool { defaults.object(forKey: key) as? Bool == true }
+        if volumeKeysOn && explicit(VolumeKeySettings.key) { return true }
+        if optionZoomOn && explicit(OptionZoomSettings.key) { return true }
+        return false
     }
 
     /// Pencere önizlemeleri ya da ekran çekimi açık mı (Ekran Kaydı gerekir)

@@ -47,7 +47,7 @@ import Cocoa
                 default: break
                 }
             }
-        } else if code == Self.keySpace && FileSearchSettings.enabled && Self.finderInFront {
+        } else if code == Self.keySpace && Self.ownsCommandSpace {
             action = onFileSearch
         } else if TileSettings.enabled && Self.isLessThan(event) {
             action = onTile
@@ -85,23 +85,71 @@ import Cocoa
         setNativeHotkeys([181], enabled: !(c.enabled && c.scrollKey))
         setNativeHotkeys([27], enabled: !TileSettings.enabled)
         applySpotlight()
+        observeWindows()
     }
 
-    /// ⌘Space sadece Finder etkinken bizim; başka her yerde (Missing'in kendi pencereleri dahil) Spotlight'ın
+    /// ⌘Space yalnız Finder öndeyken ya da Missing'in Dosyalar penceresi (ya da ondan açılan arama) anahtar
+    /// pencereyken bizim; başka her yerde (Missing'in diğer pencereleri dahil) Spotlight'ın
+    static func ownsCommandSpace(searchOn: Bool, filesOn: Bool, finderFront: Bool, filesKey: Bool) -> Bool {
+        searchOn && (finderFront || (filesOn && filesKey))
+    }
+
+    static var ownsCommandSpace: Bool {
+        ownsCommandSpace(searchOn: FileSearchSettings.enabled, filesOn: FilesSettings.enabled,
+                         finderFront: finderInFront, filesKey: filesWindowKey)
+    }
+
     static var finderInFront: Bool {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder"
     }
 
-    private var spotlightOff: Bool?
+    /// Missing önde ve anahtar pencere bir Dosyalar penceresi ya da ondan açılmış ⌘Space araması
+    static var filesWindowKey: Bool {
+        guard NSApp.isActive, let key = NSApp.keyWindow else { return false }
+        if FilesManager.shared.windows.contains(where: { $0.window === key }) { return true }
+        return FileSearchController.isFilesSearchPanel(key)
+    }
 
-    /// Öndeki uygulama değişince çağrılır: Spotlight kısayolunu yalnızca gerektiğinde kapat
+    private var spotlightOff: Bool?
+    /// Kısayollar bizdeyken (açılışta uygulandı, güvenli giriş yok, kapanmıyor)
+    private var armed = false
+    private var observing = false
+
+    /// Öndeki uygulama ya da Missing'in anahtar penceresi değişince çağrılır: Spotlight kısayolunu yalnızca gerektiğinde kapat
     func applySpotlight() {
-        let off = FileSearchSettings.enabled && Self.finderInFront
+        let off = Self.ownsCommandSpace
         guard off != spotlightOff else { return }
         spotlightOff = off
         setNativeHotkeys([64], enabled: !off)
     }
 
+    /// Dosyalar penceresi anahtar olunca / olmaktan çıkınca uygulama değişmez: pencereleri de izle
+    private func observeWindows() {
+        armed = true
+        guard !observing else { return }
+        observing = true
+        let nc = NotificationCenter.default
+        let names = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                     NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification]
+        for n in names {
+            nc.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
+                // Anahtar pencere bir tur sonra kesinleşir
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, self.armed else { return }
+                        self.applySpotlight()
+                    }
+                }
+            }
+        }
+        nc.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.armed = false }
+        }
+    }
+
     /// Kısayollar macOS'a geri verildi (güvenli giriş vb.): bir dahaki seferde yeniden uygula
-    func forgetNativeState() { spotlightOff = nil }
+    func forgetNativeState() {
+        spotlightOff = nil
+        armed = false
+    }
 }

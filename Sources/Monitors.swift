@@ -268,6 +268,12 @@ struct MonitorEnvironment {
         send(displays[i], vcp: 0x62, percent: value, max: displays[i].volumeMax)
     }
 
+    /// Yalnız gösterilen düzeyi güncelle, monitöre yazma (ses düzeyi modeli yazımları kendisi seyreltir)
+    func noteVolume(_ value: Double, for id: CGDirectDisplayID) {
+        guard let i = displays.firstIndex(where: { $0.id == id }) else { return }
+        displays[i].volume = value
+    }
+
     /// Kaydırıcı sürüklenirken komutlar birikmesin: her monitör/ayar için sadece son değer gönderilir
     private func send(_ d: Display, vcp: UInt8, percent: Double, max: Int) {
         guard let t = d.transport else { return }

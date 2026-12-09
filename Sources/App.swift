@@ -121,6 +121,11 @@ import UserNotifications
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { if FeatureID.monitors.isOn { Monitors.shared.refresh(rescan: true) } }
         }
+        // Ses düzeyi (panel satırı) ve ses monitörden çıkarken klavyenin ses tuşları
+        VolumeKeys.hud = VolumeHUDController()
+        VolumeControl.shared.start()
+        // ⌥ + tekerlekle yakınlaştır (Chrome: yakalayıcıda; Dosyalar: uygulama içinde)
+        OptionZoomController.shared.start()
         // ⌘Space dosya arama (indeks arka planda hazırlanır)
         fileSearch = FileSearchController()
         extraKeys.onFileSearch = { [weak self] in self?.fileSearch.toggle() }
@@ -256,6 +261,7 @@ import UserNotifications
         startMouse()
         if FileSearchSettings.enabled { finderSearch.start() }
         switcher.start()
+        OptionZoomController.shared.ensureTaps()   // ⌥ + tekerlek: kaydırma yakalayıcısı (kapalı başlar)
         applyExtraNative()
         dockDrag.start()
         FinderDockClick.shared.apply()
@@ -389,6 +395,7 @@ import UserNotifications
             switcher.start()
             applyExtraNative()
         }
+        if Onboarding.done, permTimer == nil { OptionZoomController.shared.ensureTaps() }
         guard switcher.isRunning else { return }
         let on = SecureInput.isOn
         guard on != secureActive else { return }

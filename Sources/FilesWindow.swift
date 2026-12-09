@@ -14,6 +14,12 @@ import UniformTypeIdentifiers
     @Published private(set) var error: Error?
     @Published private(set) var loaded = false
     @Published private(set) var freeSpace: Int64?
+    @Published private(set) var totalSpace: Int64?
+    /// Gösterilen klasörün boyutu (nil: gösterilmez)
+    @Published private(set) var folderSize: FolderSizeInfo?
+    private var sizeToken: FolderSizeStore.Token?
+    /// folderSize'ın ait olduğu klasör
+    private var sizePath: String?
     @Published var filter = "" { didSet { if filter != oldValue { applyFilter() } } }
     /// İndeks araması sürüyor / sonuçlarda alt klasörlerden gelenler var
     @Published private(set) var searching = false
@@ -50,7 +56,13 @@ import UniformTypeIdentifiers
 
     init(url: URL) {
         self.url = URL(fileURLWithPath: url.standardizedFileURL.path)
-        watcher.onChange = { [weak self] in self?.reload() }
+        watcher.onChange = { [weak self] in
+            guard let self else { return }
+            // İçerik değişti: boyut yeniden sayılsın, disklerin boş alanı yenilensin
+            if self.sizeToken != nil { FolderSizeStore.shared.invalidate(self.url.path) }
+            VolumeSpaceStore.shared.refreshSoon()
+            self.reload()
+        }
         applyFolderPrefs()
         load()
     }
@@ -171,12 +183,14 @@ import UniformTypeIdentifiers
         generation += 1
         let gen = generation
         let target = url
+        // Başka yere geçildi: süren sayım bırakılır
+        if network || tag != nil || sizePath != target.path { clearSize() }
         if network {
             watcher.stop()
             error = nil
             all = []
             loaded = true
-            freeSpace = nil
+            clearSpace()
             resort()
             return
         }
@@ -191,7 +205,7 @@ import UniformTypeIdentifiers
                         self.error = nil
                         self.all = list
                         self.loaded = true
-                        self.freeSpace = nil
+                        self.clearSpace()
                         self.resort()
                     }
                 }
@@ -206,14 +220,69 @@ import UniformTypeIdentifiers
                 RecentFolders.add(target)
                 self.error = nil
                 self.all = list
+                self.updateSpace(target, gen: gen)
             case .failure(let e):
                 self.error = e
                 self.all = []
+                self.clearSpace()
             }
             self.loaded = true
-            self.freeSpace = (try? target.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
-                .volumeAvailableCapacityForImportantUsage
             self.resort()
+        }
+    }
+
+    private static let spaceQueue = DispatchQueue(label: "missing.files.space", qos: .utility, attributes: .concurrent)
+
+    private func clearSpace() {
+        freeSpace = nil
+        totalSpace = nil
+        clearSize()
+    }
+
+    private func clearSize() {
+        sizeToken?.cancel()
+        sizeToken = nil
+        sizePath = nil
+        if folderSize != nil { folderSize = nil }
+    }
+
+    /// Diskin boş alanı ve klasörün boyutu, arka planda (ağ paylaşımı yavaş olabilir)
+    private func updateSpace(_ target: URL, gen: Int) {
+        Self.spaceQueue.async { [weak self] in
+            let reading = VolumeSpace.read(target)
+            let v = try? target.resourceValues(forKeys: [.isVolumeKey, .volumeIsLocalKey])
+            let isRoot = v?.isVolume ?? false
+            let local = v?.volumeIsLocal ?? true
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, gen == self.generation else { return }
+                    self.freeSpace = reading.free
+                    self.totalSpace = reading.total
+                    self.applyFolderSize(target, isRoot: isRoot, local: local, reading: reading)
+                }
+            }
+        }
+    }
+
+    /// Diskin kökünde bütün diski dolaşmak yerine kullanılan alan; ağ paylaşımında sayılmaz
+    private func applyFolderSize(_ target: URL, isRoot: Bool, local: Bool, reading: VolumeSpace.Reading) {
+        let path = target.path
+        if isRoot {
+            clearSize()
+            if let t = reading.total, let f = reading.free, t >= f {
+                sizePath = path
+                folderSize = FolderSizeInfo(bytes: t - f, counting: false, volumeUsed: true)
+            }
+            return
+        }
+        guard local else { clearSize(); return }
+        guard sizePath != path || sizeToken == nil else { return }
+        clearSize()
+        sizePath = path
+        sizeToken = FolderSizeStore.shared.observe(path) { [weak self] v in
+            guard let self, self.sizePath == path else { return }
+            let info = FolderSizeInfo(bytes: v.bytes, counting: !v.done, partial: v.partial)
+            if self.folderSize != info { self.folderSize = info }
         }
     }
 
@@ -309,7 +378,10 @@ import UniformTypeIdentifiers
         return p.dropFirst(base.count).split(separator: "/").joined(separator: " › ")
     }
 
-    func stop() { watcher.stop() }
+    func stop() {
+        watcher.stop()
+        clearSize()
+    }
 }
 
 /// Arka plandaki indeks aramasına "daha yenisi başladı" demek için
@@ -464,6 +536,32 @@ private final class FilesNSWindow: NSWindow {
         FilesManager.shared.closed(self)
     }
 
+    /// Öne gelince disklerin boş alanı yenilensin (başka uygulamada dosya silinmiş / kopyalanmış olabilir)
+    func windowDidBecomeKey(_ notification: Notification) {
+        VolumeSpaceStore.shared.refresh()
+    }
+
+    /// ⌘Space aramasından "Dosyalar'da göster": bu pencerede, dosyanın klasöründe seçili
+    func reveal(_ url: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else { NSSound.beep(); return }
+        let t = tab
+        let dir = url.deletingLastPathComponent()
+        t.pendingSelect = [url]
+        if t.tag == nil, !t.network, t.url.fileKey == dir.fileKey {
+            t.filter = ""
+            t.reload()
+        } else {
+            t.go(dir)
+        }
+        bringToFront()
+    }
+
+    /// ⌘Space aramasından açılan klasör: bu pencerede
+    func openFolder(_ url: URL) {
+        tab.go(url)
+        bringToFront()
+    }
+
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { undo }
     private let undo = UndoManager()
 
@@ -546,6 +644,8 @@ private final class FilesNSWindow: NSWindow {
             return !sel.isEmpty && sel.allSatisfy(\.opensAsFolder)
         case #selector(renameSelection(_:)):
             return sel.count == 1
+        case #selector(renameItems(_:)):
+            return !sel.isEmpty
         case #selector(paste(_:)), #selector(moveHere(_:)):
             return !Self.pasteboardURLs().isEmpty
         case #selector(goBack(_:)): return tab.canGoBack
@@ -1479,7 +1579,7 @@ private struct WindowsCommandBar: View {
             FilesToolButton(symbol: "doc.on.doc", help: L("Kopyala") + "  ⌘C", enabled: !none) { controller.copy(nil) }
             FilesToolButton(symbol: "doc.on.clipboard", help: L("Yapıştır") + "  ⌘V") { controller.paste(nil) }
             FilesToolButton(symbol: "character.cursor.ibeam", help: L("Yeniden adlandır") + "  ↩",
-                            enabled: tab.selection.count == 1) { controller.renameSelection(nil) }
+                            enabled: !none) { controller.renameItems(nil) }
             FilesToolButton(symbol: "trash", help: L("Çöp sepetine taşı") + "  ⌘⌫", enabled: !none) { controller.trashSelection(nil) }
             separator
             FilesToolButton(symbol: "eye", help: L("Quick Look") + "  Space", enabled: !none) { controller.toggleQuickLook(nil) }
@@ -2161,16 +2261,35 @@ private struct SidebarRow: View {
     @State private var dropTarget = false
     @State private var picking = false
     @ObservedObject private var places = FilesPlaces.shared
+    @ObservedObject private var space = VolumeSpaceStore.shared
+
+    /// Disklerde boş alan (küçük, soluk; ayrıntısı ipucunda)
+    private var volumeReading: VolumeSpace.Reading? {
+        guard place.special == nil, places.volumes.contains(where: { $0.id == place.id }) else { return nil }
+        return space.reading(place.url)
+    }
 
     var body: some View {
+        let reading = volumeReading
         HStack(spacing: 8) {
             FilesDropTargetSymbol(symbol: place.symbol, isTargeted: dropTarget, color: iconColor, palette: p)
                 .font(.system(size: 12.5, weight: .medium))
                 .frame(width: 18)
+            // Boşluk (Spacer) yerine genişleyen ad: araya iki kez boşluk girmesin, uzun disk adına yer kalsın
             Text(place.title)
                 .font(.system(size: 12.5, weight: selected && p.theme != .finder ? .semibold : .regular))
                 .lineLimit(1)
-            Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let free = reading?.free {
+                Text(VolumeSpace.short(free))
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(p.fg.opacity(selected ? 0.55 : 0.4))
+                    .padding(.leading, -3)
+                    .padding(.trailing, place.ejectable ? -5 : 0)
+            }
             if expandable && (hover || expanded) {
                 Button { onToggle?() } label: {
                     Image(systemName: "chevron.right")
@@ -2197,7 +2316,7 @@ private struct SidebarRow: View {
             }
         }
         .padding(.leading, 8 + CGFloat(depth) * 14)
-        .padding(.trailing, expandable ? 3 : 8)
+        .padding(.trailing, expandable ? 3 : (place.ejectable ? 4 : 8))
         .frame(height: p.theme == .windows ? 30 : 26)
         .background(background)
         .filesDropTarget(dropTarget, palette: p)
@@ -2216,7 +2335,7 @@ private struct SidebarRow: View {
             loadFileURLs(providers) { urls in controller.drop(urls, into: dest) }
             return true
         }
-        .help(place.url.path)
+        .help(reading.flatMap(VolumeSpace.tooltip).map { place.url.path + "\n" + $0 } ?? place.url.path)
         .popover(isPresented: $picking, arrowEdge: .trailing) {
             SubfolderPicker(parent: place.url, palette: p) { onShowChildren?() }
         }
@@ -2342,6 +2461,12 @@ private struct FilesStatusBar: View {
             if let free = tab.freeSpace {
                 Text("·").foregroundStyle(p.fg.opacity(0.3))
                 Text(L("%@ boş", FilesFormat.size(free)))
+                    .help(VolumeSpace.tooltip(VolumeSpace.Reading(free: free, total: tab.totalSpace)) ?? "")
+            }
+            // Arama sonuçları klasörün kendisi değil: süzerken boyut gizlenir
+            if let size = tab.folderSize, tab.filter.isEmpty {
+                Text(tab.freeSpace == nil ? "·" : "|").foregroundStyle(p.fg.opacity(0.3))
+                folderSizeText(size)
             }
             if controller == nil { Spacer() }
             if mode == .grid { zoomSlider }
@@ -2363,6 +2488,23 @@ private struct FilesStatusBar: View {
         }
         .padding(.leading, 8)
         .help(L("Simge boyutu"))
+    }
+
+    /// "34,2 GB"; sayılırken soluk "…" ile o ana kadarki toplam; diskin kökünde "380 GB dolu"
+    @ViewBuilder private func folderSizeText(_ size: FolderSizeInfo) -> some View {
+        HStack(spacing: 1) {
+            if let b = size.bytes {
+                Text(size.volumeUsed ? L("%@ dolu", FilesFormat.size(b))
+                     : (size.partial ? "≥ " : "") + FilesFormat.size(b))
+                    .monospacedDigit()
+            }
+            if size.counting {
+                Text("…").foregroundStyle(p.fg.opacity(0.35))
+            }
+        }
+        .help(size.volumeUsed ? L("Diskte kullanılan alan")
+              : size.partial ? L("Bazı klasörler atlandı: Missing'in Tam Disk Erişimi yok.")
+              : size.counting ? L("Klasörün boyutu hesaplanıyor") : L("Bu klasörün boyutu"))
     }
 
     private var countText: String {

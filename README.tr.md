@@ -18,7 +18,7 @@ Terminal'de tek adımda kur:
 curl -fsSL https://raw.githubusercontent.com/firewallstudio/Missing/main/install.sh | bash
 ```
 
-Missing, çoğu zaman ayrı bir uygulama kurarak çözülen işleri bir araya getirir: pencereleri gösteren bir ⌘Tab, ses çıkışı için tek tuş, ekranı bölme, Finder'da dosya arama, kendi dosya penceresi, ekolayzır, harici monitör denetimi, mouse ayarları, uyanık tutma ve bir temizleyici. Her birinin kendi düğmesi var. Kapalı bıraktığın özellik hiçbir şey göstermez, izin istemez, çalışmaz.
+Missing, çoğu zaman ayrı bir uygulama kurarak çözülen işleri bir araya getirir: pencereleri gösteren bir ⌘Tab, ses çıkışı için tek tuş, ekranı bölme, Finder'da dosya arama, B-roll video da kurgulayan kendi dosya penceresi, ekolayzır, monitörün sesi için ses tuşları, harici monitör denetimi, mouse ayarları, uyanık tutma ve bir temizleyici. Her birinin kendi düğmesi var. Kapalı bıraktığın özellik hiçbir şey göstermez, izin istemez, çalışmaz.
 
 ## İçindekiler
 
@@ -26,6 +26,7 @@ Missing, çoğu zaman ayrı bir uygulama kurarak çözülen işleri bir araya ge
 - [Ses](#ses)
 - [Ekran](#ekran)
 - [Dosyalar](#dosyalar)
+- [B-roll videolar](#b-roll-videolar)
 - [Finder ve Dock](#finder-ve-dock)
 - [Mouse](#mouse)
 - [Sistem](#sistem)
@@ -76,6 +77,12 @@ Bu ikisinin altında, **Ayarlar › Özellikler**'de:
 
 **Ses dengeleyici.** Kısık sesi açar, yüksek sesi kısar; her şey seçtiğin hedef seviyede çalar. Sessiz anlarda ve cümle aralarında ses açılmaz, ani yüksek sesler taşmadan kısılır. Bu ayar da her çıkış cihazı için ayrı tutulur.
 
+**Ses düzeyi.** Duyduğun çıkış için bir kaydırıcı ve sessiz düğmesi, menü çubuğu panelinde ses cihazlarının altında. Cihazın kendi ses düzeyiyle çalışır; ses harici bir monitörden çıkıyorsa DDC/CI ile monitörün sesini değiştirir. İkisi de mümkün değilse satır görünmez.
+
+**Ses tuşlarıyla monitör sesi.** Ses HDMI ya da DisplayPort ile bir monitörden çıkarken macOS'ta ses düzeyi yoktur, ses tuşları bir şey yapmaz. O durumda, sadece o durumda, tuşları Missing alır: monitörün kendi sesini 16 adımda değiştirir (**⌥⇧** ile dörtte bir adım), sessiz tuşu düzeyi hatırlar ve küçük bir gösterge monitörün adını ve düzeyini gösterir. Başka her durumda tuşlar eskisi gibi çalışır. Harici monitörlerle birlikte kapanır.
+
+<div align="center"><img src="docs/images/tr/volume-hud.png" alt="Ses göstergesi: hoparlör simgesi, Monitör A ve on altı parçalı, dokuzu dolu bir çubuk" width="334"></div>
+
 Ekolayzır ve ses dengeleyici **macOS 14.2 ya da sonrasını** ister. macOS'un kendi ses yolunu kullanırlar, sürücü kurmak gerekmez. İlk seferde macOS ses kaydı izni sorar; hiçbir şey kaydedilmez.
 
 ## Ekran
@@ -97,7 +104,7 @@ Ekolayzır ve ses dengeleyici **macOS 14.2 ya da sonrasını** ister. macOS'un k
 
 <div align="center"><img src="docs/images/tr/monitor.png" alt="Ayarlar › Ekran › Harici monitörler: parlaklık ve ses kaydırıcılı Monitör A, birinde Bu Mac etiketi olan girişleri, Dene düğmeleri ve Giriş ekle" width="577"></div>
 
-- Menü çubuğu panelinde DDC/CI ile **parlaklık ve ses** kaydırıcıları. Ses kaydırıcısı her monitör için **Otomatik**, **Hep göster** ya da **Gösterme** olarak ayarlanır.
+- Menü çubuğu panelinde DDC/CI ile **parlaklık ve ses** kaydırıcıları. Ses kaydırıcısı her monitör için **Otomatik**, **Hep göster** ya da **Gösterme** olarak ayarlanır. Ses monitörden çıkarken klavyenin ses tuşları da monitörün sesini değiştirir (bkz. [Ses](#ses)).
 - Girişi menü çubuğundan **değiştir**. Ayarlar › Ekran'da bir kez **Girişleri tanımla**'ya bas: Mac, monitöre hangi girişleri olduğunu ve şu an hangisinde olduğunu sorar. Her monitör modeli ve seri numarasıyla hatırlanır; çıkarıp takınca her şey yerinde durur.
 - Hiç kullanmadığın girişleri **kaldır**, monitörün bildirmediği bir girişi (örneğin USB-C) **ekle**. Girişlere ad ver, birini **Dene** ile sına. Bazı LG ve Samsung monitörler **Başka yöntemle dene** ister.
 - Mac'in bağlı olduğu giriş **Bu Mac** etiketini taşır. Monitör başka bir girişi gösterirken Mac'e bağlı kalırsa (çoğunlukla HDMI'da) **Geri dön** düğmesi çıkar.
@@ -114,14 +121,33 @@ Missing'in Finder'dan ayrı, kendi dosya penceresi. **Ayarlar › Dosyalar**'dan
 - **Görünümler:** liste (**⌘1**), gerçek küçük resimli simgeler (**⌘2**) ve sütunlar (**⌘3**). **⇧⌘P** sağda bir önizleme bölmesi açar.
 - **Sekmeler:** **⌘T** yeni sekme açar; orta tuş ya da **⌘W** kapatır. **⌘"** (ABD klavyesinde **⌘`**) sekmeleri ⌘Tab gibi kartlarla gösterir.
 - **Adres çubuğu:** yola tıkla ya da **⌘L**'ye bas, bir klasör yaz. **⇧⌘G** bir klasöre gider.
+- **Arama (⌘Space):** dosya aramayı bulunduğun klasörde açar; **Tab** aramayı bütün Mac'e genişletir.
 - **Önizleme (Space):** temaya uyan bir önizleme penceresi; odağı almaz, oklar seçimi değiştirmeye devam eder.
 - **Fotoğraf işaretleme:** kalem, fosforlu kalem, ok, dikdörtgen, elips ve yazı, geri almayla. Asıl dosyanın üstüne kaydet (eskisi Çöp Sepeti'ne gider) ya da yanına yeni dosya olarak.
 - **Ses ve video düzenleyici:** zaman çizelgesinde kes, kırp, böl, yer değiştir, birleştir. Asıl dosyanın üstüne, yeni dosya olarak kaydet ya da MP4 (H.264 veya HEVC), MOV, M4A, WAV, AIFF veya CAF olarak dışa aktar. Aynı biçimde kalan kesimler yeniden kodlanmadan yazılır.
-- **Kenar çubuğu:** Finder'la eşitlenen sık kullanılanlar, çıkarma düğmeli diskler, bulut klasörleri, etiketler, Son Kullanılanlar, Çöp Sepeti ve Ağ.
+- **Toplu yeniden adlandırma:** iki ya da daha çok öğe seçip Yeniden adlandır'ı seç. Pencerede gördüğün sırayla `ad-1`, `ad-2`, … olurlar, her biri kendi uzantısını korur; onaylamadan önce önizlemesini görürsün. Tek bir **⌘Z** hepsini geri alır.
+- **Kenar çubuğu:** Finder'la eşitlenen sık kullanılanlar, boş alanı yazan ve çıkarma düğmeli diskler, bulut klasörleri, etiketler, Son Kullanılanlar, Çöp Sepeti ve Ağ.
+- **Durum çubuğu:** öğe sayısı, diskteki boş alan (harici disklerde de doğru) ve bir `|` işaretinden sonra bulunduğun klasörün boyutu.
 - **Kopyalama:** bir kart ne kadarının bittiğini ve kalan süreyi gösterir; **×** iptal eder ve yarım kalan dosyayı siler.
 - **Sağ tık menüsü:** dosya türüne göre hızlı işlemler (resmi döndür, dönüştür, boyutlandır, PDF yap ya da birleştir, videoyu dönüştür ya da küçült, sesi çıkar ya da dönüştür), Bilgi al, Sıkıştır, Paylaş ve daha fazlası.
 
+<div align="center"><img src="docs/images/tr/rename.png" alt="7 öğeyi yeniden adlandır: ad lizbon, bir tire ve ilk numara 1; IMG_2041.jpg'den lizbon-1.jpg'ye, clip-03.mov'dan lizbon-5.mov'a uzanan önizleme" width="456"></div>
+
 İkisi de başta kapalı iki seçenek: **Dock'taki Finder**, Dock'ta Finder'a tıklayınca Dosyalar'ı açar (gerçek Finder için ⌥ basılı tut). **Finder yerine Dosyalar**, diğer uygulamalardaki "Finder'da göster"i ve masaüstündeki klasörleri Dosyalar'da açar.
+
+## B-roll videolar
+
+<div align="center"><img src="docs/images/tr/broll.gif" alt="Animasyon: B-roll video oluştur penceresi geçiş kartları oynarken, ardından uydurma resimler ve bir klip arasında Yanma, Kesintisiz, Hızlı kaydırma ve Glitch ile geçen hazır video, sonra her geçiş için bir işaretle düzenleyicideki sonuç" width="600"></div>
+
+Dosyalar'da iki ya da daha çok görsel ve video seç, sağ tıkla, **B-roll video oluştur…**'u seç. Missing onları geçişli kısa bir videoya kurgular; Mac'inde, internetsiz.
+
+- **Geçişler:** her yerde Çözülme, Yanma, Kesintisiz, Hızlı kaydırma, Yakınlaşma, Işık sızması, Flaş, Glitch, Dönme ya da Kesme; veya **Karışık**. Her kart geçişi ilk iki öğende canlı oynatır.
+- **Biçim ve tempo:** yatay, dikey ya da kare; Sakin, Dengeli ya da Hızlı.
+- **Kurgu kendiliğinden:** görseller yavaşça yakınlaşır ya da kayar, yan yana iki görsel aynı hareketi yapmaz. Missing her videonun en iyi birkaç saniyesini, en net ve en hareketli kısmını alır; enerjik geçişlere hızlanarak girer ve çıkar.
+- **Sonrası senin:** sonuç düzenleyicide klip klip açılır. Bir geçiş işaretine tıklayıp geçişi ya da süresini değiştir; klibin hızını, görselin süresini ve hareketini değiştir; klip ekle ya da çıkar; yeni bir karışım için **Yeniden karıştır**; kliplerin kendi seslerini aç ya da kapat.
+- **Kaydet** ilk dosyanın yanına yeni bir `B-roll.mp4` yazar. Asıl dosyalara dokunulmaz.
+
+Ayarlar › Özellikler'de Dosyalar penceresinin altında kendi düğmesi var.
 
 ## Finder ve Dock
 
@@ -132,6 +158,8 @@ Missing'in Finder'dan ayrı, kendi dosya penceresi. **Ayarlar › Dosyalar**'dan
 - **Dock'a sürükle-bırak:** bir dosyayı Dock'taki uygulamanın üstünde tut; uygulama hemen öne gelir, dosyayı penceresine bırakırsın.
 
 ## Mouse
+
+**⌥ + tekerlekle yakınlaştır.** **⌥** basılıyken tekerleği çevir: Google Chrome'da ve Dosyalar penceresinde, trackpad'de iki parmakla kıstırır gibi yakınlaştırır. Başka her yerde, trackpad'de ve Magic Mouse'ta ⌥ + kaydırma eskisi gibi davranır. Kendi düğmesi var, Mouse özelliği kapalıyken de çalışır.
 
 **Ayarlar › Mouse**, fareler için (trackpad ve Magic Mouse'a dokunulmaz):
 
@@ -177,12 +205,12 @@ Kaldırdığın her şey **Çöp Sepeti**'ne gider; Missing Çöp Sepeti'ni hiç
 
 <table>
 <tr>
-<td width="40%" align="center"><img src="docs/images/tr/panel.gif" alt="Animasyon: menü çubuğu paneli önce varsayılan düzende, sonra hızlı kutucuklar en üstte, monitör denetimi ardından ve sadece iki ses cihazıyla özelleştirilmiş" width="300"></td>
-<td width="60%" align="center"><img src="docs/images/tr/menubar.png" alt="Ayarlar › Menü Çubuğu: taşıma düğmeleri ve anahtarlarıyla bölümler, gösterilen ses cihazları seçimi ve panelin canlı önizlemesi" width="480"></td>
+<td width="40%" align="center"><img src="docs/images/tr/panel.gif" alt="Animasyon: menü çubuğu paneli önce ses cihazlarının altında ses düzeyi satırıyla varsayılan düzende, sonra hızlı kutucuklar en üstte, monitör denetimi ardından ve sadece iki ses cihazıyla özelleştirilmiş" width="300"></td>
+<td width="60%" align="center"><img src="docs/images/tr/menubar.png" alt="Ayarlar › Menü Çubuğu: taşıma düğmeleri ve anahtarlarıyla bölümler (Ses çıkışı, Ses düzeyi, Ekolayzır, Hızlı, Uyanık tut, Harici monitörler, Alt bağlantılar), gösterilen ses cihazları seçimi ve panelin canlı önizlemesi" width="480"></td>
 </tr>
 </table>
 
-Menü çubuğundaki yaprağa tıkla: ses çıkışı, ekolayzır, hızlı kutucuklar, uyanık tutma ve harici monitörlerin olduğu cam bir panel açılır. İçinde ne olacağını **Ayarlar › Menü Çubuğu** belirler:
+Menü çubuğundaki yaprağa tıkla: ses çıkışı, ses düzeyi, ekolayzır, hızlı kutucuklar, uyanık tutma ve harici monitörlerin olduğu cam bir panel açılır. İçinde ne olacağını **Ayarlar › Menü Çubuğu** belirler:
 
 - **Bölümler:** her birini aç ya da kapat, sırasını değiştir.
 - **Hızlı kutucuklar:** ekranı böl, ekran alıntısı, ekranı kaydet, kaydırmalı, tüm ekran, pencere görüntüsü, Dosyalar, dosya ara, Temizlik, uyanık tut, ekolayzır, sonraki ses cihazı, güç profili, kısayollar, Mouse ve Ayarlar arasından seç, istediğin sırayla diz. Kutucuklarda sadece adları yazar.
@@ -194,7 +222,7 @@ Ayarların yanındaki önizleme, değiştirdikçe paneli gösterir.
 
 <div align="center"><img src="docs/images/tr/features.gif" alt="Animasyon: Ayarlar › Özellikler. Dosyalar penceresi, Mouse, Uyanık tut ve Temizlik kapatılınca sayfaları kenar çubuğundan kalkar; ardından arama kutusuna ses yazınca eşleşen ayarlar listelenir" width="820"></div>
 
-**Ayarlar › Özellikler** her özelliği kendi düğmesiyle, kenar çubuğundaki gibi gruplu listeler: Pencereler, Ses, Ekran, Dosyalar, Finder ve Dock, Mouse ve Sistem. Kapattığın özellik kenar çubuğundan, menü çubuğu panelinden, Kısayollar ve İzinler sayfalarından kalkar; izin istemez, çalışmaz. Yeniden açınca ayarları bıraktığın gibidir. Başka bir özelliğe bağlı olan onunla birlikte kapanır ve geri gelir: sekme değiştirici, Finder yerine Dosyalar ve Dock'taki Finder Dosyalar penceresiyle; gruplu görünüm, pencereleri her zaman bul ve tarayıcı profilleri pencere değiştiricilerle.
+**Ayarlar › Özellikler** her özelliği kendi düğmesiyle, kenar çubuğundaki gibi gruplu listeler: Pencereler, Ses, Ekran, Dosyalar, Finder ve Dock, Mouse ve Sistem. Kapattığın özellik kenar çubuğundan, menü çubuğu panelinden, Kısayollar ve İzinler sayfalarından kalkar; izin istemez, çalışmaz. Yeniden açınca ayarları bıraktığın gibidir. Başka bir özelliğe bağlı olan onunla birlikte kapanır ve geri gelir: sekme değiştirici, Finder yerine Dosyalar, Dock'taki Finder ve B-roll video Dosyalar penceresiyle; gruplu görünüm, pencereleri her zaman bul ve tarayıcı profilleri pencere değiştiricilerle; ses tuşlarıyla monitör sesi harici monitörlerle.
 
 Kenar çubuğunun üstündeki **arama kutusu** özellikleri ve ayarları adından bulur.
 
@@ -208,9 +236,12 @@ Kenar çubuğunun üstündeki **arama kutusu** özellikleri ve ayarları adında
 | ⌘⇧< | Uyanık tut aç / kapat |
 | ⌘⇧3 · ⌘⇧4 · ⌘⇧5 · ⌘⇧6 | Monitör · alan · kayıt · kaydırmalı görüntü |
 | ⌘Space (Finder öndeyken) | Dosya ara |
+| ⌘Space (Dosyalar'da) | Bulunduğun klasörde ara |
 | ⌘" (ABD klavyesinde ⌘`, Dosyalar'da) | Sekme değiştir |
 | Space (Dosyalar'da) | Önizle |
 | S · I / O · ⌫ · ⌘S (düzenleyicide) | Böl · aralık başı / sonu · sil · kaydet |
+| ⌥ + tekerlek (Chrome, Dosyalar) | Yakınlaştır |
+| Ses tuşları (ses monitörden çıkarken) | Monitörün sesi · ⌥⇧ ile küçük adımlar |
 
 <div align="center"><img src="docs/images/tr/shortcuts.png" alt="Ayarlar › Kısayollar: canlandırmalı örneğiyle pencere değiştirici grubu ve her tuş için bir satır" width="820"></div>
 
@@ -220,7 +251,7 @@ Kenar çubuğunun üstündeki **arama kutusu** özellikleri ve ayarları adında
 
 İlk açılışta Missing hangi özellikleri kullanacağını sorar ve sadece onların gerektirdiği izinleri ister. **Ayarlar › İzinler** özelliklerinin kullandığı izinleri gösterir:
 
-- **Erişilebilirlik:** kısayollar ve pencerelere geçmek, kapatmak, yerleştirmek için.
+- **Erişilebilirlik:** kısayollar, ses tuşları, ⌥ + tekerlekle yakınlaştırma ve pencerelere geçmek, kapatmak, yerleştirmek için.
 - **Ekran Kaydı:** pencere önizlemeleri, ekran görüntüsü ve ekran kaydı için.
 - **Tam Disk Erişimi:** isteğe bağlı, bütün diskte arama için.
 - Ekolayzır ve ses dengeleyici bir kez ses kaydı izni ister; hiçbir şey kaydedilmez.

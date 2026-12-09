@@ -18,7 +18,7 @@ Install in one step, in Terminal:
 curl -fsSL https://raw.githubusercontent.com/firewallstudio/Missing/main/install.sh | bash
 ```
 
-Missing adds the things people usually install a separate app for: a ⌘Tab that shows windows, one key for the sound output, split screen, file search in Finder, its own file window, an equalizer, external display controls, mouse settings, keep awake and a cleaner. Each one has its own switch. A feature you leave off shows nothing, asks for no permission and does not run.
+Missing adds the things people usually install a separate app for: a ⌘Tab that shows windows, one key for the sound output, split screen, file search in Finder, its own file window that also cuts B-roll videos, an equalizer, volume for your monitor, external display controls, mouse settings, keep awake and a cleaner. Each one has its own switch. A feature you leave off shows nothing, asks for no permission and does not run.
 
 ## Contents
 
@@ -26,6 +26,7 @@ Missing adds the things people usually install a separate app for: a ⌘Tab that
 - [Sound](#sound)
 - [Screen](#screen)
 - [Files](#files)
+- [B-roll videos](#b-roll-videos)
 - [Finder and Dock](#finder-and-dock)
 - [Mouse](#mouse)
 - [System](#system)
@@ -76,6 +77,12 @@ Under these two, in **Settings › Features**:
 
 **Volume leveler.** Raises quiet sound and lowers loud sound to the target level you pick. Silence and pauses between sentences are not boosted, and sudden loud sounds are lowered without clipping. It is also kept per output device.
 
+**Volume.** A slider and a mute button for the output you hear, in the menu bar panel under the sound devices. It works with the device's own volume, or, when the sound goes out through an external display, with the display's volume over DDC/CI. When neither is possible the row stays hidden.
+
+**Volume keys for display audio.** macOS has no volume control when the sound plays through a monitor over HDMI or DisplayPort, so the volume keys do nothing. In that case, and only then, Missing takes the keys: they change the monitor's own volume in 16 steps (**⌥⇧** for quarter steps), mute remembers the level, and a small indicator shows the monitor's name and level. Everywhere else the keys work as before. It goes off with External displays.
+
+<div align="center"><img src="docs/images/en/volume-hud.png" alt="The volume indicator: a speaker icon, Monitor A and a bar of sixteen segments, nine of them lit" width="334"></div>
+
 The equalizer and the leveler need **macOS 14.2 or later**. They use macOS's own audio tap, so there is no driver to install. The first time, macOS asks for audio recording permission; nothing is recorded.
 
 ## Screen
@@ -97,7 +104,7 @@ The ⌘⇧5 palette can also capture or record just one window. Window captures 
 
 <div align="center"><img src="docs/images/en/monitor.png" alt="Settings › Screen › External displays: Monitor A with brightness and volume sliders, its inputs with one tagged This Mac, Try buttons, and Add input" width="577"></div>
 
-- **Brightness and volume** sliders in the menu bar panel, over DDC/CI. The volume slider can be set per display to **Automatic**, **Always show** or **Don't show**.
+- **Brightness and volume** sliders in the menu bar panel, over DDC/CI. The volume slider can be set per display to **Automatic**, **Always show** or **Don't show**. When the sound plays through the display, the keyboard's volume keys change its volume too (see [Sound](#sound)).
 - **Switch the input** from the menu bar. Press **Identify inputs** once in Settings › Screen: the Mac asks the display which inputs it has and which one it is on. Each display is remembered by its model and serial number, so unplugging it keeps everything.
 - **Remove** inputs you never use, and **add** one the display did not report (USB-C, for example). Name the inputs and test one with **Try**. Some LG and Samsung displays need **Try another way**.
 - The input the Mac is plugged into is tagged **This Mac**. When the display shows another input but stays connected (often over HDMI), **Switch back** appears.
@@ -114,14 +121,33 @@ Missing's own file window, separate from Finder. Open it from **Settings › Fil
 - **Views:** list (**⌘1**), icons with real thumbnails (**⌘2**) and columns (**⌘3**). **⇧⌘P** opens a preview pane on the right.
 - **Tabs:** **⌘T** opens one; a middle-click or **⌘W** closes it. **⌘"** (**⌘`** on US keyboards) shows your tabs as cards, like ⌘Tab.
 - **Address bar:** click the path or press **⌘L** and type a folder. **⇧⌘G** goes to a folder.
+- **Search (⌘Space):** opens file search in the folder you are in; **Tab** widens it to the whole Mac.
 - **Preview (Space):** a preview window in the theme's style that does not take focus, so the arrow keys keep moving the selection.
 - **Mark up photos:** pen, highlighter, arrow, rectangle, ellipse and text, with undo. Save over the original (it goes to the Trash) or as a new file next to it.
 - **Audio and video editor:** cut, trim, split, reorder and join clips on a timeline. Save over the original, as a new file, or export as MP4 (H.264 or HEVC), MOV, M4A, WAV, AIFF or CAF. Cuts that stay in the same format are written without re-encoding.
-- **Sidebar:** favorites kept in sync with Finder's, disks with an eject button, cloud folders, tags, Recents, Trash and Network.
+- **Rename many at once:** select two or more items and choose Rename. They become `name-1`, `name-2`, … in the order you see them, each keeping its extension, with a preview before you confirm. One **⌘Z** undoes the whole rename.
+- **Sidebar:** favorites kept in sync with Finder's, disks with their free space and an eject button, cloud folders, tags, Recents, Trash and Network.
+- **Status bar:** the item count, the free space on the disk (right on external disks too) and, after a `|`, the size of the folder you are in.
 - **Copying:** a card shows how much is done and the time left; **×** cancels and removes the half-copied file.
 - **Right-click menu:** Quick Actions by file type (rotate, convert or resize images, make or combine PDFs, convert or shrink video, extract or convert audio), Get Info, Compress, Share and more.
 
+<div align="center"><img src="docs/images/en/rename.png" alt="Rename 7 Items: the name lisbon, a dash and the first number 1, and a preview from IMG_2041.jpg to lisbon-1.jpg, clip-03.mov to lisbon-5.mov and so on" width="456"></div>
+
 Two options, both off at first: **Finder in the Dock** opens Files when you click Finder in the Dock (hold ⌥ for the real Finder), and **Files instead of Finder** opens "Show in Finder" from other apps, and folders on the desktop, in Files.
+
+## B-roll videos
+
+<div align="center"><img src="docs/images/en/broll.gif" alt="Animation: the Create B-roll Video window with its transition cards playing, then the finished video cutting between invented pictures and a clip with Burn, Seamless, Whip pan and Glitch, then the result in the editor with a marker for each transition" width="600"></div>
+
+Select two or more pictures and videos in Files, right-click and choose **Create B-roll Video…**. Missing edits them into a short video with transitions, on your Mac, without the internet.
+
+- **Transitions:** Dissolve, Burn, Seamless, Whip pan, Zoom punch, Light leak, Flash, Glitch, Spin or Cut everywhere, or **Mixed**. Each card plays the transition live on your first two items.
+- **Format and pace:** horizontal, vertical or square; Calm, Balanced or Quick.
+- **The edit is automatic:** pictures slowly zoom or pan, and neighbours never move the same way. From each video Missing takes its best few seconds, the sharpest and liveliest part, and speeds up into and out of energetic transitions.
+- **Then it is yours:** the result opens in the editor clip by clip. Click a transition marker to change it or its length; change a clip's speed, a picture's duration and motion; add and remove clips; **Reshuffle** for a new mix; turn the clips' own audio on or off.
+- **Save** writes a new `B-roll.mp4` next to the first file. The originals are not touched.
+
+It has its own switch under Files window in Settings › Features.
 
 ## Finder and Dock
 
@@ -132,6 +158,8 @@ Two options, both off at first: **Finder in the Dock** opens Files when you clic
 - **Drag and drop to the Dock:** hold a file over an app in the Dock and the app comes to the front right away, so you can drop the file into its window.
 
 ## Mouse
+
+**⌥ + scroll wheel zoom.** Hold **⌥** and turn the wheel to zoom like a two-finger pinch on the trackpad, in Google Chrome and in the Files window. Everywhere else, and on the trackpad and Magic Mouse, ⌥ + scroll does what it did before. It has its own switch and works with the Mouse feature off.
 
 **Settings › Mouse**, for mice (trackpads and the Magic Mouse are left alone):
 
@@ -177,12 +205,12 @@ Everything you remove goes to the **Trash**, and Missing never empties it. Missi
 
 <table>
 <tr>
-<td width="40%" align="center"><img src="docs/images/en/panel.gif" alt="Animation: the menu bar panel in its default layout, then customized with quick tiles at the top, the display controls next and only two sound devices" width="300"></td>
-<td width="60%" align="center"><img src="docs/images/en/menubar.png" alt="Settings › Menu Bar: sections with move buttons and switches, which sound devices are shown, and a live preview of the panel" width="480"></td>
+<td width="40%" align="center"><img src="docs/images/en/panel.gif" alt="Animation: the menu bar panel in its default layout with the volume row under the sound devices, then customized with quick tiles at the top, the display controls next and only two sound devices" width="300"></td>
+<td width="60%" align="center"><img src="docs/images/en/menubar.png" alt="Settings › Menu Bar: sections (Sound output, Volume, Equalizer, Quick, Keep awake, External displays, Footer links) with move buttons and switches, which sound devices are shown, and a live preview of the panel" width="480"></td>
 </tr>
 </table>
 
-Click the leaf in the menu bar for a glass panel with sound output, equalizer, quick tiles, keep awake and external displays. **Settings › Menu Bar** decides what is in it:
+Click the leaf in the menu bar for a glass panel with sound output, volume, equalizer, quick tiles, keep awake and external displays. **Settings › Menu Bar** decides what is in it:
 
 - **Sections:** turn each one on or off and change the order.
 - **Quick tiles:** pick from split screen, screenshot, record screen, scrolling capture, whole screen, window screenshot, Files, search files, Cleanup, keep awake, equalizer, next sound device, power profile, shortcuts, Mouse and Settings, in any order. Tiles show only their name.
@@ -194,7 +222,7 @@ A preview beside the settings shows the panel as you change it.
 
 <div align="center"><img src="docs/images/en/features.gif" alt="Animation: Settings › Features. Turning off Files window, Mouse, Keep awake and Cleanup removes their pages from the sidebar; then typing sound in the search field lists the matching settings" width="820"></div>
 
-**Settings › Features** lists every feature with its own switch, grouped like the sidebar: Windows, Sound, Screen, Files, Finder & Dock, Mouse and System. A feature you turn off disappears from the sidebar, the menu bar panel, the Shortcuts page and the Permissions page; it asks for no permission and does not run. Turn it back on and its settings are as you left them. A feature that builds on another one goes off and comes back with it: the Files tab switcher, Files instead of Finder and Finder in the Dock with the Files window; grouped view, always find windows and browser profiles with the window switchers.
+**Settings › Features** lists every feature with its own switch, grouped like the sidebar: Windows, Sound, Screen, Files, Finder & Dock, Mouse and System. A feature you turn off disappears from the sidebar, the menu bar panel, the Shortcuts page and the Permissions page; it asks for no permission and does not run. Turn it back on and its settings are as you left them. A feature that builds on another one goes off and comes back with it: the Files tab switcher, Files instead of Finder, Finder in the Dock and B-roll video with the Files window; grouped view, always find windows and browser profiles with the window switchers; volume keys for display audio with External displays.
 
 The **search field** at the top of the sidebar finds features and settings by name.
 
@@ -208,9 +236,12 @@ The **search field** at the top of the sidebar finds features and settings by na
 | ⌘⇧< | Keep awake on or off |
 | ⌘⇧3 · ⌘⇧4 · ⌘⇧5 · ⌘⇧6 | Display · area · recording · scrolling capture |
 | ⌘Space (Finder in front) | Search files |
+| ⌘Space (in Files) | Search the folder you are in |
 | ⌘" (⌘` on US keyboards, in Files) | Switch tabs |
 | Space (in Files) | Preview |
 | S · I / O · ⌫ · ⌘S (in the editor) | Split · range start / end · delete · save |
+| ⌥ + scroll wheel (Chrome, Files) | Zoom |
+| Volume keys (sound through a monitor) | Monitor volume · ⌥⇧ for small steps |
 
 <div align="center"><img src="docs/images/en/shortcuts.png" alt="Settings › Shortcuts: the window switcher group with its animated demo and one row per key" width="820"></div>
 
@@ -220,7 +251,7 @@ The **search field** at the top of the sidebar finds features and settings by na
 
 On first launch Missing asks which features you want and only requests the permissions those need. **Settings › Permissions** shows the ones your features use:
 
-- **Accessibility:** for the shortcuts and for switching, closing and placing windows.
+- **Accessibility:** for the shortcuts, the volume keys, ⌥ + wheel zoom, and for switching, closing and placing windows.
 - **Screen Recording:** for window previews, screenshots and recording.
 - **Full Disk Access:** optional, for searching the whole disk.
 - The equalizer and the leveler ask once for audio recording permission; nothing is recorded.

@@ -61,15 +61,15 @@ enum FeatureID: String, CaseIterable, Identifiable {
     // Pencereler
     case cmdTab, optTab, grouped, deepScan, browserProfiles, tile, snapBar
     // Ses
-    case audioHotkey, appAudio, equalizer, leveler
+    case audioHotkey, appAudio, equalizer, leveler, monitorVolumeKeys
     // Ekran
     case capture, monitors
     // Dosyalar
-    case files, filesTabSwitcher, finderReplacement, finderDock
+    case files, filesTabSwitcher, finderReplacement, finderDock, broll
     // Finder ve Dock
     case fileSearch, finderMouseNav, dockDrag
     // Mouse
-    case mouse
+    case mouse, optionZoom
     // Sistem
     case keepAwake, power, cleanup
 
@@ -88,16 +88,19 @@ enum FeatureID: String, CaseIterable, Identifiable {
         case .appAudio: return L("Uygulamaya göre ses cihazı")
         case .equalizer: return L("Ekolayzır")
         case .leveler: return L("Ses dengeleyici")
+        case .monitorVolumeKeys: return L("Ses tuşlarıyla monitör sesi")
         case .capture: return L("Ekran görüntüsü ve kayıt")
         case .monitors: return L("Harici monitörler")
         case .files: return L("Dosyalar penceresi")
         case .filesTabSwitcher: return L("Sekme değiştirici")
         case .finderReplacement: return L("Finder yerine Dosyalar")
         case .finderDock: return L("Dock'taki Finder")
+        case .broll: return L("B-roll video")
         case .fileSearch: return L("Dosya ara")
         case .finderMouseNav: return L("Finder'da fare tuşları")
         case .dockDrag: return L("Dock'a sürükle-bırak")
         case .mouse: return L("Mouse")
+        case .optionZoom: return L("⌥ + tekerlekle yakınlaştır")
         case .keepAwake: return L("Uyanık tut")
         case .power: return L("Pil ve şarj profilleri")
         case .cleanup: return L("Temizlik")
@@ -117,16 +120,19 @@ enum FeatureID: String, CaseIterable, Identifiable {
         case .appAudio: return "app.badge"
         case .equalizer: return "slider.vertical.3"
         case .leveler: return "waveform.path"
+        case .monitorVolumeKeys: return "speaker.wave.3.fill"
         case .capture: return "camera.viewfinder"
         case .monitors: return "display.2"
         case .files: return "folder.fill"
         case .filesTabSwitcher: return "rectangle.stack.fill"
         case .finderReplacement: return "arrow.left.arrow.right.square"
         case .finderDock: return "dock.rectangle"
+        case .broll: return "film.stack"
         case .fileSearch: return "magnifyingglass"
         case .finderMouseNav: return "computermouse"
         case .dockDrag: return "dock.arrow.up.rectangle"
         case .mouse: return "computermouse.fill"
+        case .optionZoom: return "plus.magnifyingglass"
         case .keepAwake: return KeepAwake.symbol
         case .power: return "battery.75percent"
         case .cleanup: return "sparkles"
@@ -136,17 +142,19 @@ enum FeatureID: String, CaseIterable, Identifiable {
     var group: FeatureGroup {
         switch self {
         case .cmdTab, .optTab, .grouped, .deepScan, .browserProfiles, .tile, .snapBar: return .windows
-        case .audioHotkey, .appAudio, .equalizer, .leveler: return .sound
+        case .audioHotkey, .appAudio, .equalizer, .leveler, .monitorVolumeKeys: return .sound
         case .capture, .monitors: return .screen
-        case .files, .filesTabSwitcher, .finderReplacement, .finderDock: return .files
+        case .files, .filesTabSwitcher, .finderReplacement, .finderDock, .broll: return .files
         case .fileSearch, .finderMouseNav, .dockDrag: return .finder
-        case .mouse: return .mouse
+        case .mouse, .optionZoom: return .mouse
         case .keepAwake, .power, .cleanup: return .system
         }
     }
 
     /// Ayarlarının durduğu sayfa
     var page: SettingsPage {
+        if self == .monitorVolumeKeys { return .screen }   // monitör ayarlarının yanında
+        if self == .optionZoom { return .shortcuts }        // ayarı yok; satırı Kısayollar'da (Mouse sayfası açılmasın)
         switch group {
         case .windows: return .switcher
         case .sound: return .audio
@@ -164,7 +172,8 @@ enum FeatureID: String, CaseIterable, Identifiable {
         case .cmdTab: return Profile.cmd.title
         case .optTab: return Profile.opt.title
         case .tile: return L("Ekranı böl")
-        case .snapBar, .mouse, .cleanup: return nil   // bölme çubuğunun ayar kartı yok
+        case .snapBar, .mouse, .cleanup, .optionZoom: return nil   // bölme çubuğunun ayar kartı yok
+        case .monitorVolumeKeys: return FeatureID.monitors.title
         default: return title
         }
     }
@@ -183,16 +192,19 @@ enum FeatureID: String, CaseIterable, Identifiable {
         case .appAudio: return L("Uygulama öne gelince ses ona atadığın cihaza geçer")
         case .equalizer: return L("Sistemin sesi için 10 bant; sürücü gerekmez")
         case .leveler: return L("Kısık sesi açar, yüksek sesi kısar: her ses aynı yükseklikte")
+        case .monitorVolumeKeys: return L("Ses monitörden çıkarken klavyenin ses tuşları monitörün sesini değiştirir")
         case .capture: return "⌘⇧3 · ⌘⇧4 · ⌘⇧5 · ⌘⇧6"
         case .monitors: return L("Menü çubuğunda parlaklık ve ses kaydırıcıları")
         case .files: return L("Missing'in kendi dosya penceresi: sekmeler, Quick Look, sürükle-bırak")
         case .filesTabSwitcher: return L("⌘\" ile sekmeler arasında, ⌘Tab gibi")
         case .finderReplacement: return L("Finder'da göster ve masaüstündeki klasörler Dosyalar'da açılır")
         case .finderDock: return L("Dock'ta Finder'a tıklayınca Dosyalar açılır")
+        case .broll: return L("Seçili görsel ve videolardan geçişli kısa video; sağ tık menüsünde")
         case .fileSearch: return L("Finder öndeyken ⌘Space · Spotlight gibi, sadece dosya adları")
         case .finderMouseNav: return L("Farenin yan tuşlarıyla klasörlerde geri / ileri")
         case .dockDrag: return L("Dosyayı Dock'taki uygulamanın üstüne getirince hemen açılır")
         case .mouse: return L("Yumuşak kaydırma · imleç hızı · fare tuşları · uygulamaya göre ayar")
+        case .optionZoom: return L("Chrome'da ve Dosyalar'da ⌥ basılıyken tekerlek, trackpad'deki iki parmak gibi yakınlaştırır")
         case .keepAwake: return L("Ekran kapanmasın, Mac uyumasın")
         case .power: return L("Fişten çekince tasarruf, şarja takınca tam performans")
         case .cleanup: return CleanupSection.allCases.map(\.title).joined(separator: " · ")
@@ -213,16 +225,19 @@ enum FeatureID: String, CaseIterable, Identifiable {
         case .appAudio: return "app audio per app uygulama ses cihaz otomatik automatic"
         case .equalizer: return "eq equalizer ekolayzer ekolayzır equaliser bass bas tiz treble preamp kazanç"
         case .leveler: return "leveler loudness normalize dengeleyici ses seviyesi volume level compressor"
+        case .monitorVolumeKeys: return "volume keys media keys ses tuşları klavye keyboard monitor monitör hdmi displayport ddc mute sessiz"
         case .capture: return "screenshot screen recording ekran görüntüsü kayıt video capture ⌘⇧3 ⌘⇧4 ⌘⇧5 ⌘⇧6 alıntı kaydırmalı scrolling"
         case .monitors: return "monitor display ddc brightness parlaklık harici external ekran ses volume"
         case .files: return "files finder dosya pencere window file manager quick look"
         case .filesTabSwitcher: return "tab switcher sekme değiştirici"
         case .finderReplacement: return "finder replace default varsayılan yerine reveal göster"
         case .finderDock: return "dock finder icon simge tıklama click"
+        case .broll: return "broll b-roll video montaj edit slideshow slayt geçiş transition ken burns"
         case .fileSearch: return "file search spotlight dosya ara arama index indeks ⌘space"
         case .finderMouseNav: return "mouse buttons back forward fare tuş geri ileri finder"
         case .dockDrag: return "dock drag drop sürükle bırak spring loading"
         case .mouse: return "mouse fare scroll kaydırma cursor imleç pointer hız speed smooth yumuşak"
+        case .optionZoom: return "zoom yakınlaştır pinch kıstır option alt wheel tekerlek chrome dosyalar files magnify"
         case .keepAwake: return "keep awake caffeine amphetamine sleep uyku uyanık ekran kapanmasın"
         case .power: return "battery power pil şarj güç low power mode tasarruf performans"
         case .cleanup: return "cleanup clean temizlik temizle cache önbellek uninstall kaldır disk memory bellek mole"
@@ -233,7 +248,8 @@ enum FeatureID: String, CaseIterable, Identifiable {
     var requires: [FeatureID] {
         switch self {
         case .grouped, .deepScan, .browserProfiles: return [.cmdTab, .optTab]
-        case .filesTabSwitcher, .finderReplacement, .finderDock: return [.files]
+        case .filesTabSwitcher, .finderReplacement, .finderDock, .broll: return [.files]
+        case .monitorVolumeKeys: return [.monitors]
         default: return []
         }
     }
@@ -252,6 +268,9 @@ enum FeatureID: String, CaseIterable, Identifiable {
     }
 
     var children: [FeatureID] { FeatureID.allCases.filter { $0.requires.contains(self) } }
+
+    /// Listede ana özelliğinin altında girintili mi (ana özellik başka gruptaysa girinti yok)
+    var isNested: Bool { requires.contains { $0.group == group } }
 
     /// Ana özellik(ler)i açık mı
     var parentOn: Bool { requires.isEmpty || requires.contains { $0.isOn } }
@@ -277,16 +296,19 @@ enum FeatureID: String, CaseIterable, Identifiable {
         case .appAudio: return DeviceStore.shared.autoSwitchByApp
         case .equalizer: return EQFeature.equalizer
         case .leveler: return EQFeature.leveler
+        case .monitorVolumeKeys: return VolumeKeySettings.enabled
         case .capture: return CaptureSettings.enabled
         case .monitors: return MonitorSettings.showInMenu
         case .files: return FilesSettings.enabled
         case .filesTabSwitcher: return FilesSettings.tabSwitcherEnabled
         case .finderReplacement: return UserDefaults.standard.object(forKey: Self.replaceFinderKey) as? Bool ?? false
         case .finderDock: return FinderDockSettings.enabled
+        case .broll: return BrollSettingsStore.enabled
         case .fileSearch: return FileSearchSettings.enabled
         case .finderMouseNav: return FinderMouseNav.enabled
         case .dockDrag: return DockDragSettings.enabled
         case .mouse: return FeatureEnv.mouseGet()
+        case .optionZoom: return OptionZoomSettings.enabled
         case .keepAwake: return KeepAwakeSettings.enabled
         case .power: return PowerProfileSettings.enabled
         case .cleanup: return CleanupSettings.enabled
@@ -325,16 +347,19 @@ enum FeatureID: String, CaseIterable, Identifiable {
         case .appAudio: DeviceStore.shared.autoSwitchByApp = on
         case .equalizer: EQFeature.equalizer = on
         case .leveler: EQFeature.leveler = on
+        case .monitorVolumeKeys: VolumeKeySettings.enabled = on
         case .capture: CaptureSettings.enabled = on
         case .monitors: MonitorSettings.showInMenu = on
         case .files: FilesSettings.enabled = on
         case .filesTabSwitcher: FilesSettings.tabSwitcherEnabled = on
         case .finderReplacement: UserDefaults.standard.set(on, forKey: Self.replaceFinderKey)
         case .finderDock: FinderDockSettings.enabled = on
+        case .broll: BrollSettingsStore.enabled = on
         case .fileSearch: FileSearchSettings.enabled = on
         case .finderMouseNav: FinderMouseNav.enabled = on
         case .dockDrag: DockDragSettings.enabled = on
         case .mouse: FeatureEnv.mouseSet(on)
+        case .optionZoom: OptionZoomSettings.enabled = on
         case .keepAwake: KeepAwakeSettings.enabled = on
         case .power: PowerProfileSettings.enabled = on
         case .cleanup: CleanupSettings.enabled = on
@@ -402,7 +427,12 @@ enum FeatureID: String, CaseIterable, Identifiable {
                 case .capture: model?.onShortcutsChanged(); model?.onPreviewsChanged()
                 case .audioHotkey: model?.onHotkeyChanged()
                 case .equalizer, .leveler: Equalizer.shared.apply()
-                case .monitors: if MonitorSettings.showInMenu { Monitors.shared.refresh(rescan: true) }
+                case .monitors:
+                    if MonitorSettings.showInMenu { Monitors.shared.refresh(rescan: true) }
+                    VolumeControl.shared.reevaluate()
+                case .monitorVolumeKeys: VolumeControl.shared.reevaluate()   // ses tuşları kapıda açılır / kapanır
+                case .optionZoom:
+                    OptionZoomController.shared.refresh()   // süren hareket biter, kaydırma yakalayıcısı kurulur / kapanır
                 case .files: model?.onFilesChanged()
                 case .finderReplacement: FinderReplacement.apply()
                 case .finderDock: FinderDockClick.shared.apply()
@@ -410,7 +440,7 @@ enum FeatureID: String, CaseIterable, Identifiable {
                 case .dockDrag: model?.onDockDragChanged()
                 case .keepAwake: model?.onKeepAwakeChanged()
                 case .power: model?.onPowerChanged()
-                case .browserProfiles, .appAudio, .filesTabSwitcher, .finderMouseNav, .mouse, .cleanup: break
+                case .browserProfiles, .appAudio, .filesTabSwitcher, .finderMouseNav, .mouse, .cleanup, .broll: break
                 }
             }
             MenuBarLayoutStore.shared.objectWillChange.send()   // panel ve Menü Çubuğu sayfası yeni duruma göre
@@ -511,7 +541,7 @@ struct FeatureGroupBlock: View {
             .padding(.leading, 4)
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.element) { i, f in
-                    if i > 0 { Divider().opacity(0.3).padding(.leading, f.requires.isEmpty ? 40 : 58) }
+                    if i > 0 { Divider().opacity(0.3).padding(.leading, f.isNested ? 58 : 40) }
                     FeatureRow(feature: f, model: model)
                 }
             }
@@ -530,7 +560,7 @@ struct FeatureRow: View {
 
     var body: some View {
         let on = feature.isOn
-        let nested = !feature.requires.isEmpty
+        let nested = feature.isNested
         HStack(spacing: 9) {
             Image(systemName: feature.icon)
                 .font(.system(size: nested ? 10 : 11, weight: .semibold))

@@ -1364,10 +1364,11 @@ enum FinderTags {
             item(L("Sekmeyi kapat"), #selector(FilesWindowController.closeTab(_:)), "w"),
             item(L("Pencereyi kapat"), #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
             .separator(),
-            item(L("Yeniden adlandır"), #selector(FilesWindowController.renameSelection(_:))),
+            FilesRenameMenuTarget.menuItem(),   // birden çok seçiliyse "%d öğeyi yeniden adlandır…"
             item(L("Çoğalt"), #selector(FilesWindowController.duplicateSelection(_:)), "d"),
             item(L("Bilgi al"), #selector(FilesWindowController.getInfo(_:)), "i"),
             item(L("Sıkıştır"), #selector(FilesWindowController.compressSelection(_:))),
+            FilesBrollMenuTarget.menuItem(),   // en az iki görsel / video seçiliyken; özellik kapalıysa gizli
             item(L("Çöp sepetine taşı"), #selector(FilesWindowController.trashSelection(_:)), "\u{8}"),
             .separator(),
             item(L("Quick Look"), #selector(FilesWindowController.toggleQuickLook(_:)), "y"),

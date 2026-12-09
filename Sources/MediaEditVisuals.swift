@@ -99,8 +99,11 @@ extension MediaEditProject {
         let seg = segments[i]
         let h = Int(maxHeight.rounded())
         guard seg.hasVideo, let src = sources[seg.source] else { return Self.blackImage(aspect: renderSize, height: h) }
+        if src.isStill { return await stillThumbnail(src.url, height: h) }
 
         var st = seg.range.start + off
+        // B-roll: hız ve geçiş yarısı hesaba katılır
+        if broll != nil, let m = brollSourceTime(at: time) { st = m.source }
         if st >= seg.range.end { st = max(seg.range.start, seg.range.end - src.frameDuration) }
         let key = "\(src.url.path)#\(h)#\(Int((st.seconds * 5).rounded()))"
         if let img = thumbCache[key] { return img }
@@ -119,6 +122,19 @@ extension MediaEditProject {
         }
         guard let img = try? await gen.image(at: st).image else { return nil }
         if thumbCache[key] == nil {
+            thumbCache[key] = img
+            thumbOrder.append(key)
+            if thumbOrder.count > 400 { thumbCache[thumbOrder.removeFirst()] = nil }
+        }
+        return img
+    }
+
+    /// Durağan görselin küçük resmi (yönlendirilmiş; önbellekte)
+    func stillThumbnail(_ url: URL, height: Int) async -> CGImage? {
+        let key = "\(url.path)#still#\(height)"
+        if let img = thumbCache[key] { return img }
+        let img = await Task.detached(priority: .userInitiated) { BrollRenderer.decode(url, maxPixel: height * 3) }.value
+        if let img, thumbCache[key] == nil {
             thumbCache[key] = img
             thumbOrder.append(key)
             if thumbOrder.count > 400 { thumbCache[thumbOrder.removeFirst()] = nil }

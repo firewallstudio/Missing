@@ -76,8 +76,31 @@ import UniformTypeIdentifiers
 
     static func editor(for url: URL) -> FilesMediaEditorController? { editors[url.fileKey] }
 
+    /// Hazır B-roll projesini yeni bir düzenleyicide aç (her B-roll kendi penceresinde)
+    @discardableResult
+    static func openBroll(_ project: MediaEditProject, from controller: FilesWindowController?) -> FilesMediaEditorController {
+        let e = FilesMediaEditorController(url: project.original, controller: controller, project: project)
+        editors[e.key] = e
+        e.present(from: nil)
+        return e
+    }
+
+    /// B-roll düzenleyicisine eklenecek görsel / video dosyalarını seç (deneme düzeneği seçimi kendisi verir)
+    static var chooseBrollFiles: (NSWindow?, @escaping ([URL]) -> Void) -> Void = { w, done in
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.image, .movie]
+        panel.prompt = L("Ekle")
+        panel.message = L("Eklenecek görsel ya da videoyu seç")
+        let handle: (NSApplication.ModalResponse) -> Void = { r in done(r == .OK ? panel.urls : []) }
+        if let w { panel.beginSheetModal(for: w, completionHandler: handle) } else { handle(panel.runModal()) }
+    }
+
     fileprivate static func closed(_ e: FilesMediaEditorController) {
         if editors[e.key] === e { editors[e.key] = nil }
+        // Son B-roll düzenleyicisi kapandı: geçici çizim önbelleği ve klasörü silinir
+        if e.isBroll, !editors.values.contains(where: { $0.isBroll }) { BrollPlaceholder.cleanUp() }
     }
 
     // MARK: Zaman yazısı
@@ -146,8 +169,10 @@ import UniformTypeIdentifiers
     var canOverwrite = true
     var newFileName = ""
     var originalName = ""
+    var isBroll = false
 
     func reset(for project: MediaEditProject) {
+        isBroll = project.isBroll
         canOverwrite = project.canOverwrite
         newFileName = project.suggestedNewFileURL().lastPathComponent
         originalName = project.original.lastPathComponent
@@ -156,6 +181,7 @@ import UniformTypeIdentifiers
         format = formats.first { $0 != same } ?? formats.first ?? .mp4H264
         name = project.suggestedNewFileURL().deletingPathExtension().lastPathComponent
         folder = project.original.deletingLastPathComponent()
+        if isBroll { format = .mp4H264 }
         if choice == .overwrite && !canOverwrite { choice = .newFile }
     }
 
@@ -243,9 +269,21 @@ final class FilesMediaTickFlag: @unchecked Sendable {
     /// Kaydet seçimi kapatma sorusundan geldiyse, vazgeçilirse pencere açık kalır
     private var stageWaveRevision = -1
 
-    init(url: URL, controller: FilesWindowController?) {
+    /// B-roll düzenleyicisi mi (proje hazır verildi; asıl dosya yok)
+    let isBroll: Bool
+    /// Açık geçiş paneli ve hangi geçişi gösterdiği (zaman çizelgesi işareti vurgular)
+    var transitionPopover: NSPopover?
+    var popoverTransitionIndex: Int?
+    lazy var transitionPopoverDelegate: FilesBrollPopoverDelegate = {
+        let d = FilesBrollPopoverDelegate()
+        d.editor = self
+        return d
+    }()
+
+    init(url: URL, controller: FilesWindowController?, project: MediaEditProject? = nil) {
         self.url = url
-        self.key = url.fileKey
+        self.isBroll = project?.isBroll ?? false
+        self.key = project?.isBroll == true ? "broll:" + UUID().uuidString : url.fileKey
         self.filesController = controller
         window = FilesMediaEditorWindow(contentRect: NSRect(x: 0, y: 0, width: FilesMediaEditorLayout.defaultSize.width,
                                                             height: FilesMediaEditorLayout.defaultSize.height),
@@ -258,15 +296,15 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         // Pencere zeminden taşınmaz (düğmelere basarken kayıyordu): taşımak için başlık şeridi
         window.isMovableByWindowBackground = false
         window.minSize = FilesMediaEditorLayout.minSize
-        window.title = FileManager.default.displayName(atPath: url.path)
-        window.representedURL = url
+        window.title = isBroll ? L("B-roll video") : FileManager.default.displayName(atPath: url.path)
+        if !isBroll { window.representedURL = url }
         window.delegate = self
         window.animationBehavior = .documentWindow
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.keyHandler = { [weak self] e in self?.handleKey(e) ?? false }
 
         stage.title = window.title
-        stage.icon = FileIcons.shared.icon(url)
+        stage.icon = isBroll ? NSImage(systemSymbolName: "film.stack", accessibilityDescription: nil) : FileIcons.shared.icon(url)
         stage.onSeek = { [weak self] f in self?.seekFraction(f) }
         timeline.editor = self
 
@@ -304,7 +342,7 @@ final class FilesMediaTickFlag: @unchecked Sendable {
             MainActor.assumeIsolated { self?.pause() }
         }.store(in: &bag)
 
-        load()
+        if let project { attach(project) } else { load() }
     }
 
     // MARK: Açılış
@@ -329,6 +367,15 @@ final class FilesMediaTickFlag: @unchecked Sendable {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         }
+    }
+
+    /// Başlıktaki simge: dosyanın simgesi; B-roll'da film şeridi
+    var headerIcon: NSImage {
+        if isBroll, let img = NSImage(systemSymbolName: "film.stack", accessibilityDescription: nil) {
+            img.isTemplate = true
+            return img
+        }
+        return FileIcons.shared.icon(url)
     }
 
     func bringToFront() {
@@ -459,6 +506,7 @@ final class FilesMediaTickFlag: @unchecked Sendable {
             if sel.start >= d { state.selection = nil } else if sel.end > d { state.selection = CMTimeRange(start: sel.start, end: d) }
         }
         if let id = state.selectedID, !p.segments.contains(where: { $0.id == id }) { state.selectedID = nil }
+        if stage.renderSize != p.renderSize { stage.renderSize = p.renderSize }   // B-roll: biçim değişebilir
         if let pl = player {
             let playing = pl.timeControlStatus != .paused || pl.rate != 0
             pl.pause()
@@ -669,7 +717,8 @@ final class FilesMediaTickFlag: @unchecked Sendable {
     /// "+" / Başa ekle / Sona ekle
     func addClip(atStart: Bool) {
         guard state.project != nil, state.overlay == nil else { return }
-        FilesMediaEditor.chooseFiles(window) { [weak self] urls in
+        let choose = isBroll ? FilesMediaEditor.chooseBrollFiles : FilesMediaEditor.chooseFiles
+        choose(window) { [weak self] urls in
             guard let self, let p = self.state.project, !urls.isEmpty else { return }
             self.insert(urls, at: atStart ? 0 : p.segments.count)
         }
@@ -678,7 +727,7 @@ final class FilesMediaTickFlag: @unchecked Sendable {
     /// Dosyaları bu sınıra ekle (sırayla); ilk eklenen seçili olur
     func insert(_ urls: [URL], at index: Int) {
         guard let p = state.project else { return }
-        let urls = urls.filter { FilesMediaEditor.canEdit($0) }
+        let urls = urls.filter { canInsert($0) }
         guard !urls.isEmpty else { FilesMediaEditor.beep(); return }
         let prev = insertTask
         insertTask = Task { [weak self] in
@@ -700,6 +749,11 @@ final class FilesMediaTickFlag: @unchecked Sendable {
             self.state.selectedID = first
             if let s = p.start(of: first) { self.seek(s) }
         }
+    }
+
+    /// Eklenebilir mi: sıradan düzenleyicide ses / video, B-roll'da görsel ya da video
+    func canInsert(_ url: URL) -> Bool {
+        isBroll ? BrollMedia.isUsable(url) : FilesMediaEditor.canEdit(url)
     }
 
     func toggleMute() { state.muted.toggle() }
@@ -814,7 +868,7 @@ final class FilesMediaTickFlag: @unchecked Sendable {
         if state.overlay == .save { state.overlay = nil }
         if state.isPlaying { pause() }
         let name = FileManager.default.displayName(atPath: url.path)
-        FilesMediaEditor.ask(window, L("“%@” dosyasındaki değişiklikler kaydedilsin mi?", name),
+        FilesMediaEditor.ask(window, isBroll ? L("B-roll videosu kaydedilsin mi?") : L("“%@” dosyasındaki değişiklikler kaydedilsin mi?", name),
                              L("Kaydetmezseniz yaptığınız düzenlemeler kaybolur."),
                              [FilesDialog.Action(L("Kaydetme"), .destructive),
                               FilesDialog.Action(L("Vazgeç"), .cancel),
@@ -1114,6 +1168,11 @@ struct FilesMediaEditorView: View {
             }
             .frame(height: FilesMediaToolbar.height(p.theme))
             Rectangle().fill(p.divider).frame(height: 1)
+            if let project = state.project, project.isBroll {
+                FilesBrollBar(state: state, project: project, editor: editor)
+                    .frame(height: FilesBrollBar.height)
+                Rectangle().fill(p.divider).frame(height: 1)
+            }
             FilesMediaTimelineRepresentable(view: editor.timeline)
                 .frame(height: FilesMediaEditorLayout.timelineHeight)
                 .background(timelineBackground)
@@ -1159,7 +1218,7 @@ struct FilesMediaEditorView: View {
             EmptyView()
         case .windows:
             HStack(spacing: 0) {
-                Image(nsImage: FileIcons.shared.icon(editor.url)).resizable().interpolation(.high)
+                Image(nsImage: editor.headerIcon).resizable().interpolation(.high)
                     .frame(width: 16, height: 16).padding(.leading, 12).padding(.trailing, 10)
                 titleText(size: 12, weight: .regular)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1178,7 +1237,7 @@ struct FilesMediaEditorView: View {
             .background(p.winBand)
         case .missing, .glass:
             HStack(spacing: 8) {
-                Image(nsImage: FileIcons.shared.icon(editor.url)).resizable().interpolation(.high)
+                Image(nsImage: editor.headerIcon).resizable().interpolation(.high)
                     .frame(width: 18, height: 18)
                 titleText(size: 13, weight: .semibold)
                     .allowsHitTesting(false)
@@ -1345,8 +1404,8 @@ struct FilesMediaToolbar: View {
                  enabled: editor.canDelete) { editor.deleteSelection() }
             tool("crop", level == .compact ? nil : labels[2], L("Yalnız seçili aralık kalsın"), enabled: state.hasSelection) { editor.keepSelection() }
             separator
-            tool("text.insert", level == .full ? labels[3] : nil, L("Başa ses ya da video ekle"), enabled: true) { editor.addClip(atStart: true) }
-            tool("text.append", level == .full ? labels[4] : nil, L("Sona ses ya da video ekle"), enabled: true) { editor.addClip(atStart: false) }
+            tool("text.insert", level == .full ? labels[3] : nil, editor.isBroll ? L("Başa görsel ya da video ekle") : L("Başa ses ya da video ekle"), enabled: true) { editor.addClip(atStart: true) }
+            tool("text.append", level == .full ? labels[4] : nil, editor.isBroll ? L("Sona görsel ya da video ekle") : L("Sona ses ya da video ekle"), enabled: true) { editor.addClip(atStart: false) }
             separator
             tool("arrow.uturn.backward", nil, L("Geri al") + "  ⌘Z", enabled: project.canUndo) { editor.undo() }
             tool("arrow.uturn.forward", nil, L("Yinele") + "  ⇧⌘Z", enabled: project.canRedo) { editor.redo() }
@@ -1506,7 +1565,7 @@ struct FilesMediaSaveCard: View {
 
     private var standardLayout: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(L("Düzenlenen dosyayı kaydet")).font(.system(size: 14, weight: .bold))
+            Text(model.isBroll ? L("B-roll videosunu kaydet") : L("Düzenlenen dosyayı kaydet")).font(.system(size: 14, weight: .bold))
             options
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
@@ -1522,7 +1581,7 @@ struct FilesMediaSaveCard: View {
     private var windowsLayout: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 14) {
-                Text(L("Düzenlenen dosyayı kaydet")).font(.system(size: 17, weight: .semibold))
+                Text(model.isBroll ? L("B-roll videosunu kaydet") : L("Düzenlenen dosyayı kaydet")).font(.system(size: 17, weight: .semibold))
                 options
             }
             .padding(24)
@@ -1541,10 +1600,13 @@ struct FilesMediaSaveCard: View {
 
     private var options: some View {
         VStack(spacing: 8) {
+            // B-roll'un asıl dosyası yok: yalnız yeni dosya ya da dışa aktarma
+            if !model.isBroll {
             option(.overwrite, "arrow.triangle.2.circlepath", L("Üstüne yaz"),
                    help: model.canOverwrite ? L("“%@” yeni hâliyle değişir; asıl dosya Çöp Sepeti'ne taşınır.", model.originalName)
                                             : L("Bu biçime ya da bu klasöre geri yazılamıyor."),
                    enabled: model.canOverwrite)
+            }
             option(.newFile, "doc.badge.plus", L("Yeni dosya olarak kaydet"), help: model.newFileName, enabled: true)
             option(.export, "square.and.arrow.up.on.square", L("Farklı biçimde dışa aktar"),
                    help: L("Başka bir uzantıyla, istediğiniz klasöre."), enabled: true)
@@ -1679,7 +1741,7 @@ struct FilesMediaProgressCard: View {
         let pct = Int((max(0, min(1, state.progress)) * 100).rounded())
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Image(nsImage: FileIcons.shared.icon(editor.url)).resizable().interpolation(.high).frame(width: 32, height: 32)
+                Image(nsImage: editor.headerIcon).resizable().interpolation(.high).frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.progressTitle).font(.system(size: 13.5, weight: .semibold))
                     Text(editor.window.title).font(.system(size: 11.5)).foregroundStyle(p.secondary)

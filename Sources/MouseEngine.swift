@@ -231,6 +231,8 @@ final class MouseEngine: @unchecked Sendable {
     // MARK: Kaydırma
 
     private func scroll(_ e: CGEvent) -> CGEvent? {
+        // ⌥ + tekerlek Dosyalar'da kıstırma olur (uygulama içinde): kaydırma ayarları (⌥ ile hızlandır vb.) dokunmasın
+        if OptionZoom.engineShouldPass(e) { return e }
         let dev = mouseDeviceTable.device(for: e)
         // Trackpad, Magic Mouse ve faz bilgisi taşıyan (sürekli) olaylar olduğu gibi geçer
         if let dev, dev.category != .mouse { return e }

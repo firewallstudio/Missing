@@ -124,6 +124,8 @@ enum FileSearchSettings {
 private final class SearchPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     weak var quickLook: FileSearchController?
+    /// Dosyalar penceresinden açıldı (⌘Space yine bizim, "göster" o pencereye gider)
+    var fromFiles = false
 
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
     override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
@@ -179,6 +181,25 @@ private final class Generation: @unchecked Sendable {
     private var dragging = false
     private var indexState: FileIndexState = .idle
     private var openedSomething = false
+    /// Dosyalar penceresinden açıldıysa o pencere: göster / klasör aç oraya gider, Finder'a değil
+    private weak var filesOrigin: FilesWindowController?
+    private var revealTitle: String { filesOrigin != nil ? L("Dosyalar'da göster") : L("Finder'da göster") }
+
+    /// ⌘Space kararı için: bu pencere bir Dosyalar penceresinden açılmış arama mı
+    static func isFilesSearchPanel(_ w: NSWindow) -> Bool {
+        (w as? SearchPanel)?.fromFiles == true && w.isVisible
+    }
+
+    /// Missing önde ve anahtar pencere bir Dosyalar penceresiyse o
+    static func keyFilesWindow() -> FilesWindowController? {
+        guard FilesSettings.enabled, NSApp.isActive, let key = NSApp.keyWindow else { return nil }
+        return FilesManager.shared.windows.first { $0.window === key }
+    }
+
+    /// Dosyalar sekmesinde aranacak klasör (Ağ sayfasında yok; etikette sekmenin son klasörü)
+    static func scope(for tab: FilesTab) -> String? {
+        tab.network ? nil : tab.url.path
+    }
 
     // Spotlight ölçüleri: hap biçimli arama çubuğu, sonuçlar yazınca altında açılır
     private static let width: CGFloat = 840
@@ -403,7 +424,7 @@ private final class Generation: @unchecked Sendable {
 
     /// Alttaki kısayol çubuğu: tuşlar beyaz, açıklamaları soluk
     private func updateHints() {
-        let items: [(String, String)] = [("↩", L("Aç")), ("⌘↩", L("Finder'da göster")), ("Space", L("Hızlı Bakış")),
+        let items: [(String, String)] = [("↩", L("Aç")), ("⌘↩", revealTitle), ("Space", L("Hızlı Bakış")),
                                          ("⌘⌫", L("Çöp Sepetine taşı")), ("Tab", scope == nil ? L("Bu klasör") : L("Tüm Mac"))]
         let s = NSMutableAttributedString()
         for (i, it) in items.enumerated() {
@@ -465,20 +486,26 @@ private final class Generation: @unchecked Sendable {
     }
 
     func show() {
-        let finder = FinderLocation.current()
-        scope = finder
-        if let finder { lastFolder = finder }
+        // Finder öndeyse Finder'ın klasörü; Dosyalar penceresi anahtarsa onun sekmesinin klasörü
+        let files = ExtraKeys.finderInFront ? nil : Self.keyFilesWindow()
+        filesOrigin = files
+        panel.fromFiles = files != nil
+        let folder = files.map { Self.scope(for: $0.tab) } ?? FinderLocation.current()
+        scope = folder
+        if let folder { lastFolder = folder }
         field.stringValue = ""
         openedSomething = false
         browsing = false
         updateScopeButton()
+        previewPane.setRevealTip(revealTitle)
 
         if let screen = screenUnderMouse() {
             let f = screen.visibleFrame
             var x = (f.midX - Self.width / 2).rounded()
             topY = (f.maxY - f.height * 0.24).rounded()
             // Finder penceresinin üst ortasında, araç çubuğunun hemen altında (Finder'ın kendi araması gibi)
-            if let w = FinderLocation.windowFrame(), w.width > 300, f.intersects(w) {
+            let host = files != nil ? files?.window?.frame : FinderLocation.windowFrame()
+            if let w = host, w.width > 300, f.intersects(w) {
                 x = min(max(w.midX - Self.width / 2, f.minX + 8), f.maxX - Self.width - 8).rounded()
                 topY = min(w.maxY - 64, f.maxY - 8).rounded()
             }
@@ -497,6 +524,9 @@ private final class Generation: @unchecked Sendable {
         panel.orderOut(nil)
         _ = gen.next()   // bekleyen aramaları geçersiz kıl
         PanelFocus.release(restore: restore && !openedSomething)
+        // Dosyalar'dan açıldıysa anahtar pencere o pencereye dönsün
+        if restore, !openedSomething, let w = filesOrigin?.window, w.isVisible, NSApp.isActive { w.makeKey() }
+        panel.fromFiles = false
         FileIndex.shared.saveIfDirty()
     }
 
@@ -826,15 +856,28 @@ private final class Generation: @unchecked Sendable {
     private func open(_ r: FileResult) {
         remember(r)
         openedSomething = true
+        let files = filesOrigin
         close(restore: false)
-        NSWorkspace.shared.open(URL(fileURLWithPath: r.path))
+        let u = URL(fileURLWithPath: r.path)
+        // Dosyalar'dan açıldıysa klasör o pencerede açılır (paketler uygulamasıyla)
+        if let files, files.window != nil, r.isDir, !NSWorkspace.shared.isFilePackage(atPath: r.path) {
+            files.openFolder(u)
+            return
+        }
+        NSWorkspace.shared.open(u)
     }
 
     private func reveal(_ r: FileResult) {
         remember(r)
         openedSomething = true
+        let files = filesOrigin
         close(restore: false)
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.path)])
+        let u = URL(fileURLWithPath: r.path)
+        if let files, files.window != nil {
+            files.reveal(u)
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([u])
     }
 
     private func copyFile(_ r: FileResult) {
@@ -1059,7 +1102,7 @@ extension FileSearchController: NSMenuDelegate {
         }
         item(L("Aç"), "o", .command) { [weak self] in self?.open(r) }
         if r.isDir { item(L("İçine gir"), "", []) { [weak self] in self?.enter(folder: r.path) } }
-        item(L("Finder'da göster"), "r", .command) { [weak self] in self?.reveal(r) }
+        item(revealTitle, "r", .command) { [weak self] in self?.reveal(r) }
         item(L("Hızlı Bakış"), "y", .command) { [weak self] in self?.quickLook() }
         menu.addItem(.separator())
         item(L("Kopyala"), "c", .command) { [weak self] in self?.copyFile(r) }
@@ -1398,6 +1441,13 @@ final class SearchPreviewPane: NSView {
         b.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([b.widthAnchor.constraint(equalToConstant: 44), b.heightAnchor.constraint(equalToConstant: 30)])
         return b
+    }
+
+    /// "Finder'da göster" ya da "Dosyalar'da göster"
+    func setRevealTip(_ tip: String) {
+        guard buttons.arrangedSubviews.count > 1, let b = buttons.arrangedSubviews[1] as? NSButton else { return }
+        b.toolTip = tip
+        b.setAccessibilityLabel(tip)
     }
 
     @objc private func openTap() { onOpen?() }

@@ -112,8 +112,9 @@ enum ShortcutCatalog {
 
         // Ses
         let store = DeviceStore.shared
-        if store.hotkeyEnabled {
-            let panel = store.mode == .panel
+        let volumeKeys = FeatureID.monitorVolumeKeys.isOn
+        if store.hotkeyEnabled || volumeKeys {
+            let panel = store.hotkeyEnabled && store.mode == .panel
             add("audio", L("Ses"), "speaker.wave.2.fill", [
                 demo(.audio, .pulse("speaker.wave.2.fill")),
                 when(panel, ShortcutEntry("au.move", ["↑", "↓", "/", "Tab"], L("Listede gez"), L("Ses cihazı listesi açıkken."), .cycle)),
@@ -121,6 +122,9 @@ enum ShortcutCatalog {
                 when(panel, ShortcutEntry("au.num", ["1…9"], L("Numarayla seç"), L("Listedeki sıraya göre doğrudan o cihaza geçer."), .pop("number"))),
                 when(panel && store.selectOnRelease, ShortcutEntry("au.release", ["⌘"], L("Bırakınca seç"), L("⌘'yi bırakınca vurgulu cihaza geçer."), .pop("checkmark.circle.fill"))),
                 when(panel, ShortcutEntry("au.esc", ["Esc"], L("Kapat"), "", .shrink("xmark"))),
+                when(volumeKeys, ShortcutEntry("au.volStep", ["sf:speaker.wave.1.fill", "/", "sf:speaker.wave.3.fill"], L("Monitörün sesini kıs / aç"), L("Ses monitörden çıkarken klavyenin ses tuşları monitörün sesini değiştirir."), .pulse("speaker.wave.3.fill"))),
+                when(volumeKeys, ShortcutEntry("au.volFine", ["⌥", "⇧", "sf:speaker.wave.3.fill"], L("Küçük adımlarla"), L("Dörtte bir adım."), .pulse("speaker.wave.1.fill"))),
+                when(volumeKeys, ShortcutEntry("au.volMute", ["sf:speaker.slash.fill"], L("Monitörün sesini kapat"), L("Tekrar basınca önceki ses düzeyi geri gelir."), .pop("speaker.slash.fill"))),
             ])
         }
 
@@ -210,6 +214,7 @@ enum ShortcutCatalog {
                 ShortcutEntry("ft.icloud", ["⇧", "⌘", "I"], "iCloud Drive", "", .pop("icloud")),
                 ShortcutEntry("ft.goto", ["⇧", "⌘", "G"], L("Klasöre git…"), "", .pop("arrow.right.circle")),
                 ShortcutEntry("ft.find", ["⌘", "F"], L("Bul"), L("Bu klasörde ada göre süzer."), .pulse("magnifyingglass")),
+                when(FileSearchSettings.enabled, ShortcutEntry("ft.search", ["⌘", "Space"], L("Bu klasörde dosya ara"), L("Dosya ara çubuğu bu klasörde açılır; Tab bütün Mac'te arar."), .pulse("magnifyingglass"))),
                 ShortcutEntry("ft.path", ["⌘", "L"], L("Yolu düzenle"), "", .pulse("character.cursor.ibeam")),
             ])
             add("files.edit", L("Dosyalar: seçim ve düzen"), "doc.on.doc", [
@@ -293,6 +298,8 @@ enum ShortcutCatalog {
 
         // Fare (yalnız sabit hareketler; kullanıcının tuş eşlemeleri burada değil)
         let mouse = MouseStore.load()
+        // ⌥ + tekerlek: Mouse özelliğinden bağımsız
+        let optionZoom = when(FeatureID.optionZoom.isOn, ShortcutEntry("mo.optionZoom", ["⌥", "sf:scroll"], L("Tekerlekle yakınlaştır"), L("Chrome'da ve Dosyalar'da, trackpad'de iki parmakla kıstırır gibi."), .pulse("plus.magnifyingglass")))
         if mouse.enabled {
             let r = MouseResolved(MouseLayer.merge([.defaults, mouse.global]))
             var rows: [ShortcutEntry?] = [
@@ -312,7 +319,10 @@ enum ShortcutCatalog {
             rows.append(when(r.autoScroll, ShortcutEntry("mo.auto", [MouseTrigger.mouse(r.autoScrollButton).title], L("Otomatik kaydır"), L("Tuşa bas, fareyi kaydırmak istediğin yöne götür."), .slide("arrow.up.and.down", 0, 1))))
             rows.append(when(r.gesture, ShortcutEntry("mo.gesture", [MouseTrigger.mouse(r.gestureButton).title, "sf:hand.draw"], L("Hareketle komut"), L("Tuşu basılı tutup fareyi sola, sağa, yukarı ya da aşağı çek."), .slide("arrow.up.left.and.arrow.down.right", 1, -1))))
             rows.append(when(r.redirectToScroll, ShortcutEntry("mo.redirect", [MouseTrigger.mouse(r.redirectButton).title, "sf:hand.draw"], L("Fareyle kaydır"), L("Tuşu basılı tutup fareyi oynatınca sayfa kayar."), .slide("arrow.up.and.down", 0, -1))))
+            rows.append(optionZoom)
             add("mouse", L("Fare"), "computermouse", rows)
+        } else {
+            add("mouse", L("Fare"), "computermouse", [optionZoom])
         }
         return out
     }

@@ -68,6 +68,8 @@ enum MediaExportFormat: String, CaseIterable, Identifiable {
 
     @MainActor static func available(for project: MediaEditProject) -> [MediaExportFormat] {
         let audio: [MediaExportFormat] = [.m4a, .wav, .aiff, .caf]
+        // B-roll: yalnız video biçimleri
+        if project.isBroll { return hevcAvailable ? [.mp4H264, .mp4HEVC, .mov] : [.mp4H264, .mov] }
         guard project.kind == .video else { return audio }
         return (hevcAvailable ? [.mp4H264, .mp4HEVC, .mov] : [.mp4H264, .mov]) + audio
     }
@@ -161,6 +163,7 @@ final class MediaExportJob: @unchecked Sendable {
 extension MediaEditProject {
     /// Asıl dosyanın yazılabilir biçimi (uzantıdan; .mp4 HEVC ise mp4HEVC). Yazılamıyorsa nil.
     var originalFormat: MediaExportFormat? {
+        if isBroll { return nil }   // B-roll'un asıl dosyası yok: üstüne yazılmaz
         guard let f = MediaExportFormat.matching(original) else { return nil }
         if kind == .video && f.isAudioOnly { return nil }
         if f == .mp4H264 && originalSource.isHEVC { return .mp4HEVC }
@@ -173,12 +176,14 @@ extension MediaEditProject {
 
     /// `.newFile` ile yazılacak biçim: asıl dosyanınki, yazılamıyorsa en yakını (mp3 → m4a, flac → wav…)
     var newFileFormat: MediaExportFormat {
+        if isBroll { return .mp4H264 }
         if let f = originalFormat { return f }
         if kind == .video { return originalSource.isHEVC ? .mp4HEVC : .mp4H264 }
         return originalSource.isLosslessAudio ? .wav : .m4a
     }
 
     func suggestedNewFileURL() -> URL {
+        if isBroll { return brollNewFileURL(newFileFormat) }
         let dir = original.deletingLastPathComponent()
         let base = original.deletingPathExtension().lastPathComponent
         let ext = originalFormat != nil ? original.pathExtension : newFileFormat.fileExtension
@@ -284,7 +289,7 @@ extension MediaEditProject {
             if job.isCancelled || Task.isCancelled { throw MediaEditError.cancelled }
         }
         _ = try await runExport(comp, preset: reencodePreset(format, built), videoComposition: built.videoComposition,
-                                format: format, to: tmp, job: job, progress: progress, mayFail: false)
+                                audioMix: built.audioMix, format: format, to: tmp, job: job, progress: progress, mayFail: false)
         return false
     }
 
@@ -334,7 +339,8 @@ extension MediaEditProject {
     }
 
     /// Bir AVAssetExportSession çalıştırır. `mayFail` ise başarısızlıkta hata yerine false döner.
-    private func runExport(_ asset: AVAsset, preset: String, videoComposition: AVVideoComposition?, format: MediaExportFormat,
+    private func runExport(_ asset: AVAsset, preset: String, videoComposition: AVVideoComposition?, audioMix: AVAudioMix? = nil,
+                           format: MediaExportFormat,
                            to tmp: URL, job: MediaExportJob, progress: @escaping (Double) -> Void, mayFail: Bool) async throws -> Bool {
         if job.isCancelled || Task.isCancelled { throw MediaEditError.cancelled }
         let compatible: Bool = await withCheckedContinuation { c in
@@ -348,8 +354,9 @@ extension MediaEditProject {
         s.outputURL = tmp
         s.outputFileType = format.fileType
         s.videoComposition = videoComposition
+        if let audioMix { s.audioMix = audioMix }
         s.shouldOptimizeForNetworkUse = false
-        if !originalSource.commonMetadata.isEmpty { s.metadata = originalSource.commonMetadata }
+        if !isBroll, !originalSource.commonMetadata.isEmpty { s.metadata = originalSource.commonMetadata }
         if job.isCancelled || Task.isCancelled { throw MediaEditError.cancelled }
 
         // İlerleme yalnızca yazım sürerken okunur

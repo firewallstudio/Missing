@@ -18,14 +18,18 @@ struct MediaSegment: Identifiable, Equatable {
     var range: CMTimeRange                            // kaynak dosyanın kendi zamanında
     let hasVideo: Bool
     let hasAudio: Bool
+    /// B-roll parçası: durağan görsel mi, hız, hareket, sonraki parçaya geçiş (sıradan düzenlemede nil)
+    var clip: BrollClip?
+    /// Kaynak aralığının uzunluğu (hızsız). Zaman çizelgesindeki süre için `MediaEditProject.timelineDuration`
     var duration: CMTime { range.duration }
 
-    init(id: UUID = UUID(), source: URL, range: CMTimeRange, hasVideo: Bool, hasAudio: Bool) {
+    init(id: UUID = UUID(), source: URL, range: CMTimeRange, hasVideo: Bool, hasAudio: Bool, clip: BrollClip? = nil) {
         self.id = id
         self.source = source
         self.range = range
         self.hasVideo = hasVideo
         self.hasAudio = hasAudio
+        self.clip = clip
     }
 }
 
@@ -64,8 +68,11 @@ final class MediaSource: @unchecked Sendable {
     let channels: Int
     let bitsPerChannel: Int
     let commonMetadata: [AVMetadataItem]
+    /// Durağan görsel (B-roll): izsiz kaynak; süre sınırı `BrollStill.maxSeconds`
+    var still: BrollStillInfo? = nil
 
-    var hasVideo: Bool { videoTrack != nil }
+    var hasVideo: Bool { videoTrack != nil || still != nil }
+    var isStill: Bool { still != nil }
     var hasAudio: Bool { audioTrack != nil }
 
     /// Döndürme uygulanmış görünen boyut
@@ -91,6 +98,18 @@ final class MediaSource: @unchecked Sendable {
         self.videoCodec = videoCodec; self.audioCodec = audioCodec
         self.sampleRate = sampleRate; self.channels = channels; self.bitsPerChannel = bitsPerChannel
         self.commonMetadata = commonMetadata
+    }
+
+    /// Durağan görsel: yalnız boyutu okunur (çözülmez). Süre üst sınırı 60 sn
+    static func loadStill(_ url: URL) throws -> MediaSource {
+        guard FileManager.default.isReadableFile(atPath: url.path) else { throw MediaEditError.unreadable(url) }
+        guard let info = BrollStillInfo.read(url) else { throw MediaEditError.unreadable(url) }
+        let src = MediaSource(url: url, asset: AVURLAsset(url: url), duration: CMTime(value: 60 * 600, timescale: 600),
+                              videoTrack: nil, audioTrack: nil, videoTimeRange: .zero, audioTimeRange: .zero,
+                              naturalSize: info.pixelSize, transform: .identity, frameDuration: CMTime(value: 1, timescale: 30),
+                              videoCodec: nil, audioCodec: nil, sampleRate: 44100, channels: 1, bitsPerChannel: 0, commonMetadata: [])
+        src.still = info
+        return src
     }
 
     /// Ana iş parçacığı dışında çalışır; yalnızca özellikleri yükler, dosyanın tamamını okumaz.
@@ -181,12 +200,22 @@ final class MediaTaskBag: @unchecked Sendable {
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
     @Published private(set) var revision = 0
+    /// B-roll projesi (nil: sıradan tek dosya düzenlemesi). Ayrıntılar BrollEngine.swift'te
+    @Published private(set) var broll: BrollSettings?
+    /// B-roll: parçaların geçiş bindirmeli yerleşimi (her değişiklikte yeniden hesaplanır)
+    private(set) var spans: [BrollSpan] = []
 
     /// Yüklenmiş kaynaklar (asıl dosya ve sonradan eklenenler)
     private(set) var sources: [URL: MediaSource]
     let originalSource: MediaSource
-    private var undoStack: [[MediaSegment]] = []
-    private var redoStack: [[MediaSegment]] = []
+
+    /// Geri alma adımı: parça listesi ve (B-roll'da) proje ayarları
+    struct Snapshot: Equatable {
+        var segments: [MediaSegment]
+        var broll: BrollSettings?
+    }
+    private var undoStack: [Snapshot] = []
+    private var redoStack: [Snapshot] = []
 
     // Görseller için önbellekler (MediaEditVisuals.swift)
     var thumbGenerators: [String: AVAssetImageGenerator] = [:]
@@ -210,6 +239,23 @@ final class MediaTaskBag: @unchecked Sendable {
                                  hasVideo: source.hasVideo, hasAudio: source.hasAudio)]
     }
 
+    /// B-roll projesi: asıl dosya yok; `original` ilk kaynaktır (yeni dosya onun klasörüne yazılır)
+    init(broll settings: BrollSettings, sources: [URL: MediaSource], segments: [MediaSegment]) {
+        let first = sources[segments[0].source]!
+        original = first.url
+        originalSource = first
+        kind = .video
+        self.sources = sources
+        self.segments = segments
+        broll = settings
+        spans = BrollLayout.spans(segments)
+    }
+
+    var isBroll: Bool { broll != nil }
+
+    /// Kaynağı yükleyip projeye ekler (B-roll'da görseller de)
+    func addSource(_ src: MediaSource) { sources[src.url] = src }
+
     deinit { backgroundTasks.cancelAll() }
 
     static func load(_ url: URL) async throws -> MediaEditProject {
@@ -229,14 +275,25 @@ final class MediaTaskBag: @unchecked Sendable {
 
     // MARK: Ölçüler
 
-    var duration: CMTime { segments.reduce(CMTime.zero) { $0 + $1.duration } }
+    var duration: CMTime {
+        if broll != nil { return spans.last?.contentEnd ?? .zero }
+        return segments.reduce(CMTime.zero) { $0 + $1.duration }
+    }
+
+    /// Parçanın zaman çizelgesinde görünen süresi (B-roll: hız ve geçiş yarıları uygulanmış)
+    func timelineDuration(at index: Int) -> CMTime {
+        if broll != nil, spans.indices.contains(index) { return spans[index].duration }
+        return segments.indices.contains(index) ? segments[index].duration : .zero
+    }
 
     var isModified: Bool {
+        if broll != nil { return true }   // B-roll'un asıl dosyası yok: kaydedilene kadar hep kaydedilmemiş
         guard segments.count == 1, let s = segments.first else { return true }
         return s.source != original || s.range != CMTimeRange(start: .zero, duration: originalSource.duration)
     }
 
     var renderSize: CGSize {
+        if let b = broll { return b.canvas.size }
         guard kind == .video else { return .zero }
         let src = segments.first(where: { $0.hasVideo }).flatMap { sources[$0.source] } ?? originalSource
         let d = src.displaySize
@@ -244,7 +301,8 @@ final class MediaTaskBag: @unchecked Sendable {
     }
 
     var frameDuration: CMTime {
-        kind == .video ? originalSource.frameDuration : CMTime(value: 1, timescale: 100)
+        if broll != nil { return BrollTime.frame }
+        return kind == .video ? originalSource.frameDuration : CMTime(value: 1, timescale: 100)
     }
 
     func source(for seg: MediaSegment) -> MediaSource? { sources[seg.source] }
@@ -271,6 +329,7 @@ final class MediaTaskBag: @unchecked Sendable {
     // MARK: Eşleme
 
     func start(of id: UUID) -> CMTime? {
+        if broll != nil { return segments.firstIndex { $0.id == id }.flatMap { spans.indices.contains($0) ? spans[$0].start : nil } }
         var t = CMTime.zero
         for s in segments {
             if s.id == id { return t }
@@ -281,6 +340,7 @@ final class MediaTaskBag: @unchecked Sendable {
 
     func locate(_ time: CMTime) -> (index: Int, offset: CMTime)? {
         guard time.isNumeric, time >= .zero else { return nil }
+        if broll != nil { return brollLocate(time) }
         var s = CMTime.zero
         for (i, seg) in segments.enumerated() {
             let e = s + seg.duration
@@ -294,6 +354,7 @@ final class MediaTaskBag: @unchecked Sendable {
     // MARK: Düzenleme (her çağrı bir geri alma adımı)
 
     func split(at time: CMTime) {
+        if broll != nil { brollSplit(at: time); return }
         guard let (i, off) = locate(time), off > .zero else { return }
         let seg = segments[i]
         guard off < seg.duration, let src = sources[seg.source] else { return }
@@ -315,6 +376,7 @@ final class MediaTaskBag: @unchecked Sendable {
     }
 
     func trim(_ id: UUID, to sourceRange: CMTimeRange) {
+        if broll != nil { brollTrim(id, to: sourceRange); return }
         guard let i = segments.firstIndex(where: { $0.id == id }), let src = sources[segments[i].source],
               sourceRange.start.isNumeric, sourceRange.duration.isNumeric else { return }
         let minLen = max(frameDuration, snapUnit(for: src))
@@ -332,6 +394,7 @@ final class MediaTaskBag: @unchecked Sendable {
 
     func removeRange(_ range: CMTimeRange) {
         guard let r = clampToTimeline(range) else { return }
+        if broll != nil { brollRemove(r, keep: false); return }
         var out: [MediaSegment] = []
         var s = CMTime.zero
         for seg in segments {
@@ -364,6 +427,7 @@ final class MediaTaskBag: @unchecked Sendable {
 
     func keepOnly(_ range: CMTimeRange) {
         guard let r = clampToTimeline(range) else { return }
+        if broll != nil { brollRemove(r, keep: true); return }
         var out: [MediaSegment] = []
         var s = CMTime.zero
         for seg in segments {
@@ -395,6 +459,7 @@ final class MediaTaskBag: @unchecked Sendable {
     /// dosya eklenebilir (o süre siyah kalır); ses projesine eklenen videonun yalnızca sesi alınır.
     @discardableResult
     func insert(_ url: URL, at index: Int) async throws -> UUID {
+        if broll != nil { return try await brollInsert(url, at: index) }
         let key = url
         let src: MediaSource
         if let s = sources[key] { src = s } else {
@@ -411,29 +476,44 @@ final class MediaTaskBag: @unchecked Sendable {
         return seg.id
     }
 
+    private var snapshot: Snapshot { Snapshot(segments: segments, broll: broll) }
+
+    private func restore(_ s: Snapshot) {
+        segments = s.segments
+        broll = s.broll
+    }
+
     func undo() {
         guard let prev = undoStack.popLast() else { return }
-        redoStack.append(segments)
-        segments = prev
+        redoStack.append(snapshot)
+        restore(prev)
         changed()
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
-        undoStack.append(segments)
-        segments = next
+        undoStack.append(snapshot)
+        restore(next)
         changed()
     }
 
     private func commit(_ new: [MediaSegment]) {
-        guard !new.isEmpty, new != segments else { return }
-        undoStack.append(segments)
+        commit(new, broll: broll)
+    }
+
+    /// Tek geri alma adımı: parça listesi ve proje ayarları birlikte
+    func commit(_ new: [MediaSegment], broll newBroll: BrollSettings?) {
+        guard !new.isEmpty else { return }
+        let next = Snapshot(segments: new, broll: newBroll)
+        guard next != snapshot else { return }
+        undoStack.append(snapshot)
         redoStack.removeAll()
-        segments = new
+        restore(next)
         changed()
     }
 
     private func changed() {
+        if broll != nil { spans = BrollLayout.spans(segments) }
         canUndo = !undoStack.isEmpty
         canRedo = !redoStack.isEmpty
         revision += 1
@@ -452,12 +532,15 @@ final class MediaTaskBag: @unchecked Sendable {
         let videoComposition: AVMutableVideoComposition?
         let hasVideo: Bool
         let hasAudio: Bool
+        /// B-roll: geçişlerde ses yumuşak geçişleri
+        var audioMix: AVAudioMix? = nil
     }
 
     /// Zaman çizelgesini tek görüntü + tek ses izli bir kompozisyona çevirir. Görüntüsüz parçalar görüntü
     /// izinde boş (siyah), sessiz parçalar ses izinde boş kalır. Kaynak izi parçadan kısaysa boşlukla doldurulur,
     /// böylece iki iz de tam olarak zaman çizelgesi kadar sürer.
     func buildComposition(includeVideo: Bool = true, includeAudio: Bool = true) -> Built {
+        if broll != nil { return buildBrollComposition(includeVideo: includeVideo, includeAudio: includeAudio) }
         let comp = AVMutableComposition()
         let wantVideo = includeVideo && kind == .video && segments.contains { $0.hasVideo }
         let wantAudio = includeAudio && segments.contains { $0.hasAudio }
@@ -562,6 +645,7 @@ final class MediaTaskBag: @unchecked Sendable {
         let b = buildComposition()
         let item = AVPlayerItem(asset: b.composition)
         item.videoComposition = b.videoComposition
+        if let mix = b.audioMix { item.audioMix = mix }
         return item
     }
 }

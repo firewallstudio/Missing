@@ -52,7 +52,10 @@ private final class MenuPanelWindow: NSPanel {
     func show(below button: NSStatusBarButton?) {
         DeviceStore.shared.refresh()
         // Monitör bölümü panelde gizliyse DDC okunmaz
-        if MonitorSettings.showInMenu, MenuBarLayoutStore.shared.layout.isOn(section: .monitors) { Monitors.shared.refresh() }
+        let monitorsRead = MonitorSettings.showInMenu && MenuBarLayoutStore.shared.layout.isOn(section: .monitors)
+        if monitorsRead { Monitors.shared.refresh() }
+        // Monitörün sesi ilk seferde okunamadıysa panel açılınca yeniden denenir
+        VolumeControl.shared.retryRead(alreadyReading: monitorsRead)
         actions.refresh()
         let p = panel ?? make()
         panel = p
@@ -156,6 +159,8 @@ struct MenuBarView: View {
     @ObservedObject var updater: Updater
     @ObservedObject var monitors: Monitors
     @ObservedObject var layout: MenuBarLayoutStore
+    /// Duyduğun çıkışın ses düzeyi (yoksa bölüm gizli)
+    @ObservedObject var volume: VolumeControl = .shared
     /// nil: Ayarlar'daki önizleme (hiçbir eylem çalışmaz)
     let controller: MenuBarPanelController?
     /// Ayarlar'daki küçük önizleme: cam bulanıklığı yerine düz koyu zemin
@@ -219,6 +224,7 @@ struct MenuBarView: View {
     @ViewBuilder private func section(_ s: MenuBarSectionID) -> some View {
         switch s {
         case .audio: audioSection
+        case .volume: VolumePanelRow(volume: volume)
         case .equalizer: eqSection
         case .quick: quickGrid
         case .awake: awakeSection
@@ -371,8 +377,9 @@ struct MenuBarView: View {
                 }
             }
             HStack(spacing: 8) {
-                Image(systemName: "speaker.wave.2.fill").font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
+                Image(systemName: "dial.medium.fill").font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
                     .frame(width: 28)
+                    .help(L("Ön kazanç"))
                 Slider(value: preamp, in: -12...12).tint(Brand.red)
                 Text(SettingsView.db(EQSettings.preamp))
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))

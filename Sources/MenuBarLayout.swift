@@ -10,13 +10,14 @@ import SwiftUI
 
 /// Paneldeki bölümler (üst kısım ve güncelleme / izin uyarıları her zaman görünür)
 enum MenuBarSectionID: String, CaseIterable, Identifiable {
-    case audio, equalizer, quick, awake, monitors, footer
+    case audio, volume, equalizer, quick, awake, monitors, footer
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .audio: return L("Ses çıkışı")
+        case .volume: return L("Ses düzeyi")
         case .equalizer: return L("Ekolayzır")
         case .quick: return L("Hızlı")
         case .awake: return L("Uyanık tut")
@@ -28,6 +29,7 @@ enum MenuBarSectionID: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .audio: return "speaker.wave.2.fill"
+        case .volume: return "speaker.wave.3.fill"
         case .equalizer: return "slider.vertical.3"
         case .quick: return "square.grid.2x2.fill"
         case .awake: return KeepAwake.symbol
@@ -41,6 +43,7 @@ enum MenuBarSectionID: String, CaseIterable, Identifiable {
     @MainActor var isAvailable: Bool {
         switch self {
         case .audio: return true   // çıkış cihazı seçimi bir özellik değil; istenmezse Menü Çubuğu'ndan gizlenir
+        case .volume: return VolumeControl.shared.isAvailable   // duyduğun çıkışın sesi okunabiliyorsa
         case .equalizer: return FeatureID.equalizer.isOn || FeatureID.leveler.isOn
         case .quick: return true
         case .awake: return FeatureID.keepAwake.isOn
@@ -130,7 +133,9 @@ struct MenuBarLayout: Codable, Equatable {
         var on: Bool
     }
 
-    static let currentVersion = 1
+    /// 2 (4.6.1): "Ses düzeyi" bölümü. 1 olan kayıtta Ekolayzır'ın hemen üstüne, açık olarak eklenir
+    /// (yeni öğelerin sona kapalı eklenmesi kuralının bilinçli istisnası).
+    static let currentVersion = 2
 
     var version: Int = currentVersion
     var sections: [Item]
@@ -157,7 +162,7 @@ struct MenuBarLayout: Codable, Equatable {
     /// Eksik alanlar varsayılana düşer (eski / bozuk kayıt paneli boşaltmasın)
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        version = (try? c.decode(Int.self, forKey: .version)) ?? Self.currentVersion
+        version = (try? c.decode(Int.self, forKey: .version)) ?? 1
         sections = (try? c.decode([Item].self, forKey: .sections)) ?? Self.default.sections
         tiles = (try? c.decode([Item].self, forKey: .tiles)) ?? Self.default.tiles
         audioShowAll = (try? c.decode(Bool.self, forKey: .audioShowAll)) ?? true
@@ -168,10 +173,20 @@ struct MenuBarLayout: Codable, Equatable {
     func normalized() -> MenuBarLayout {
         var out = self
         out.version = Self.currentVersion
-        out.sections = Self.clean(sections, known: MenuBarSectionID.allCases.map(\.rawValue))
+        out.sections = Self.clean(Self.migrate(sections, from: version), known: MenuBarSectionID.allCases.map(\.rawValue))
         out.tiles = Self.clean(tiles, known: MenuBarTileID.allCases.map(\.rawValue))
         var seen = Set<String>()
         out.audioDevices = audioDevices.filter { seen.insert($0).inserted }
+        return out
+    }
+
+    /// Sürüm geçişleri: 1 → 2 "Ses düzeyi" Ekolayzır'ın üstüne, açık
+    static func migrate(_ items: [Item], from version: Int) -> [Item] {
+        var out = items
+        if version < 2, !out.contains(where: { $0.id == MenuBarSectionID.volume.rawValue }) {
+            let i = out.firstIndex { $0.id == MenuBarSectionID.equalizer.rawValue } ?? out.count
+            out.insert(Item(id: MenuBarSectionID.volume.rawValue, on: true), at: i)
+        }
         return out
     }
 
