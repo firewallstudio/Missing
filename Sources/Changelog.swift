@@ -16,6 +16,12 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.10.2", items: [
+            ("Dosyalar: sekmeyi sürükleyince artık pencerenin tamamı peşinden gelmiyor; sekmeler sıralanabiliyor, kendi penceresine çekilebiliyor ve başka bir Dosyalar penceresine bırakılabiliyor",
+             "Files: dragging a tab no longer drags the whole window along, so tabs can be reordered, pulled out into their own window and dropped onto another Files window"),
+            ("Dosyalar: birden çok sayfalı PDF önizlenirken sayfaları solda bir şeritte görünür; sayfaya tıklayınca oraya gidilir",
+             "Files: previewing a PDF with more than one page shows its pages in a strip on the left; click a page to jump to it"),
+        ]),
         ChangelogEntry(version: "4.10.1", items: [
             ("Dosyalar: sekmeyi sekme çubuğunun dışına çekince kendi penceresine ayrılır, başka bir Dosyalar penceresinin sekme çubuğuna bırakınca oraya taşınır; sekme geçmişini ve seçimini korur. + üzerine bırakılan klasör yeni sekmede açılır",
              "Files: drag a tab out of the tab bar to give it its own window, or onto another Files window's tab bar to move it there; the tab keeps its history and selection. A folder dropped on + opens in a new tab"),

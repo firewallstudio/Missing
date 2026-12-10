@@ -2,6 +2,11 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.10.2
+
+- Files: dragging a tab no longer drags the whole window along, so tabs can be reordered, pulled out into their own window and dropped onto another Files window
+- Files: previewing a PDF with more than one page shows its pages in a strip on the left; click a page to jump to it
+
 ## 4.10.1
 
 - Files: drag a tab out of the tab bar to give it its own window, or onto another Files window's tab bar to move it there; the tab keeps its history and selection. A folder dropped on + opens in a new tab

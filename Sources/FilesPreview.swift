@@ -46,6 +46,8 @@ struct FilesPreviewInfo {
     let mediaPixels: NSSize?
     /// Ses / video: başlıkta düzenle (makas) düğmesi
     let editable: Bool
+    /// Çok sayfalı PDF'in sayfa sayısı (kendi görünümümüz: yanda sayfa şeridi); değilse 0
+    let pdfPages: Int
 
     enum Media { case none, image, animated, video }
 
@@ -70,6 +72,7 @@ struct FilesPreviewInfo {
         var natural: NSSize?
         var media = Media.none
         var mediaPixels: NSSize?
+        var pdfPages = 0
         if renderable, let t = type {
             if t.conforms(to: .image), let probe = Self.imageProbe(url) {
                 let px = probe.pixels
@@ -91,7 +94,12 @@ struct FilesPreviewInfo {
             } else if t.conforms(to: .pdf), let doc = CGPDFDocument(url as CFURL), let page = doc.page(at: 1) {
                 let box = page.getBoxRect(.mediaBox)
                 let turned = page.rotationAngle % 180 != 0
-                natural = turned ? NSSize(width: box.height, height: box.width) : box.size
+                var page = turned ? NSSize(width: box.height, height: box.width) : box.size
+                if doc.numberOfPages > 1 {
+                    pdfPages = doc.numberOfPages
+                    page.width += FilesPreviewPDFBox.stripWidth + 1
+                }
+                natural = page
             } else if t.conforms(to: .audio) {
                 natural = NSSize(width: 560, height: 220)
             } else if t.conforms(to: .audiovisualContent) {
@@ -106,6 +114,7 @@ struct FilesPreviewInfo {
         self.natural = natural
         self.media = media
         self.mediaPixels = mediaPixels
+        self.pdfPages = pdfPages
     }
 
     /// Ortamın oranı (genişlik / yükseklik); ortam değilse ya da boyu bilinmiyorsa nil
@@ -636,6 +645,8 @@ final class FilesPreviewRootView: NSView {
     /// Resmin yakınlaştırma kabı (resim görünümü onun içinde)
     let zoomView: FilesPreviewZoomView
     let playerView = FilesPreviewPlayerView()
+    /// Çok sayfalı PDF: sayfa şeridi + belge
+    let pdfBox = FilesPreviewPDFBox()
     /// İşaretleme tuvali: resim görünümüyle aynı çerçevede; işaretlerken resim sığdırılmış kalır
     var markupCanvas: NSView? { didSet { if markupCanvas != nil { zoomView.reset() }; needsLayout = true } }
     /// Gösterilen ortamın oranı; nil: ortam yok (QL / kart)
@@ -671,6 +682,8 @@ final class FilesPreviewRootView: NSView {
         mediaClip.addSubview(playerView)
         addSubview(chrome)
         addSubview(ql)
+        pdfBox.isHidden = true
+        addSubview(pdfBox)
         addSubview(mediaClip)
         restyle()
     }
@@ -703,6 +716,7 @@ final class FilesPreviewRootView: NSView {
         super.layout()
         chrome.frame = bounds
         ql.frame = contentArea
+        pdfBox.frame = contentArea
         let c = contentArea
         let r = FilesPreviewLayout.radius(theme)
         mediaClip.frame = NSRect(x: c.minX, y: c.minY, width: c.width, height: c.height + r)
@@ -717,7 +731,8 @@ final class FilesPreviewRootView: NSView {
         let r = FilesPreviewLayout.radius(theme)
         layer?.cornerRadius = r
         layer?.cornerCurve = .continuous
-        for l in [ql.layer, mediaClip.layer] {
+        pdfBox.restyle()
+        for l in [ql.layer, mediaClip.layer, pdfBox.layer] {
             l?.cornerRadius = max(0, r - 1)
             l?.cornerCurve = .continuous
         }
@@ -952,7 +967,17 @@ final class FilesPreviewRootView: NSView {
         p.delegate = self
         let r = FilesPreviewRootView(model: model, actions: actions)
         p.contentView = r
-        p.contentArea = { [weak r] in r?.contentArea ?? .zero }
+        // Sayfa şeridinde çift tık öğeyi açmaz (art arda iki sayfaya tıklanabilir)
+        p.contentArea = { [weak r] in
+            guard let r else { return .zero }
+            var c = r.contentArea
+            if !r.pdfBox.isHidden {
+                let w = r.pdfBox.stripFrame.width
+                c.origin.x += w
+                c.size.width -= w
+            }
+            return c
+        }
         p.onDoubleClickContent = { [weak self] in self?.openCurrent() }
         p.onLeftMouseDown = { [weak self] in self?.trackPress() }
         // Büyütülmüş resimde çift tık önce sığdırır (açmaz)
@@ -1024,6 +1049,7 @@ final class FilesPreviewRootView: NSView {
         root.playerView.isHidden = media != .video
         if media != .video { stopPlayer() }
         if media != .image && media != .animated { root.imageView.image = nil }
+        var showsPDF = false
 
         switch media {
         case .image, .animated:
@@ -1035,7 +1061,19 @@ final class FilesPreviewRootView: NSView {
             root.ql.isHidden = true
             if let info { loadVideo(info) }
         case .none:
-            if let info, info.renderable {
+            if let info, info.renderable, info.pdfPages > 1 {
+                showsPDF = true
+                root.ql.previewItem = nil
+                root.ql.isHidden = true
+                let url = info.url
+                root.pdfBox.load(url) { [weak self] in
+                    // Açılamadı (bozuk, parolalı): Quick Look'a kalır
+                    guard let self, let root = self.root, self.model.info?.url.fileKey == url.fileKey else { return }
+                    root.pdfBox.isHidden = true
+                    root.ql.previewItem = url as NSURL
+                    root.ql.isHidden = false
+                }
+            } else if let info, info.renderable {
                 if root.ql.previewItem?.previewItemURL?.fileKey != info.url.fileKey { root.ql.previewItem = info.url as NSURL }
                 root.ql.isHidden = false
             } else {
@@ -1043,6 +1081,8 @@ final class FilesPreviewRootView: NSView {
                 root.ql.isHidden = true
             }
         }
+        root.pdfBox.isHidden = !showsPDF
+        if !showsPDF { root.pdfBox.clear() }
         updateMinSize()
     }
 
@@ -1164,6 +1204,7 @@ final class FilesPreviewRootView: NSView {
         root?.zoomView.reset()
         root?.imageView.image = nil
         root?.ql.previewItem = nil
+        root?.pdfBox.clear()
     }
 
     private func applyPending() {

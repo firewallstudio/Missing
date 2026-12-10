@@ -479,6 +479,58 @@ final class SearchToken: @unchecked Sendable {
 private final class FilesNSWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+    /// Pencere içindeki nokta (alttan) bir sekmenin üstünde mi
+    var isOnTab: (NSPoint) -> Bool = { _ in false }
+
+    /// Sekmeler başlık çubuğunda durur: sekmenin üstünde basılan tuş pencereyi taşımasın (sekme sürüklenir).
+    /// Her basışta yeniden karar verilir, bırakınca imlecin yerine göre geri açılır; imleç sekmelerin üstüne
+    /// gelince de kapanır (bkz. FilesTabStripGuard): hangisi önce yetişirse.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown { isMovable = !isOnTab(event.locationInWindow) }
+        super.sendEvent(event)
+        if event.type == .leftMouseUp { isMovable = !isOnTab(mouseLocationOutsideOfEventStream) }
+    }
+}
+
+/// Sekmelerin arkasında durur: imleç sekmelerin üstündeyken pencere taşınamaz. Sekmeler başlık çubuğunda olduğu
+/// için yoksa sekmeyi sürükleyince pencere de imleçle birlikte taşınıyor, sekme ne sıralanabiliyor ne de başka
+/// pencereye bırakılabiliyordu. İmleç çıkınca (tuş basılıysa bırakılınca) pencere yeniden taşınabilir.
+struct FilesTabStripGuard: NSViewRepresentable {
+    final class GuardView: NSView {
+        private var area: NSTrackingArea?
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let area { removeTrackingArea(area) }
+            let a = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+            addTrackingArea(a)
+            area = a
+            guard let window else { return }
+            set(inside: bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)))
+        }
+
+        override func mouseEntered(with event: NSEvent) { set(inside: true) }
+        override func mouseExited(with event: NSEvent) { set(inside: false) }
+
+        private func set(inside: Bool) {
+            if inside {
+                window?.isMovable = false
+            } else if NSEvent.pressedMouseButtons & 1 == 0 {
+                window?.isMovable = true   // tuş basılıysa bırakılınca açılır (FilesNSWindow.sendEvent)
+            }
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil { window?.isMovable = true }
+            super.viewWillMove(toWindow: newWindow)
+        }
+    }
+
+    func makeNSView(context: Context) -> GuardView { GuardView() }
+    func updateNSView(_ nsView: GuardView, context: Context) {}
 }
 
 @MainActor final class FilesWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
@@ -504,6 +556,11 @@ private final class FilesNSWindow: NSWindow {
         w.collectionBehavior.insert(.fullScreenPrimary)
         super.init(window: w)
         w.delegate = self
+        w.isOnTab = { [weak self, weak w] p in
+            guard let self, let w else { return false }
+            let pt = CGPoint(x: p.x, y: w.frame.height - p.y)
+            return self.model.tabs.contains { self.model.tabFrames[$0.id]?.contains(pt) == true }
+        }
         browser.owner = self
         w.contentView = FilesClickThroughHostingView(rootView: FilesRootView(model: model, controller: self))
         if let prev = cascadeFrom {
@@ -1201,6 +1258,7 @@ struct FilesTabStrip: View {
                                     .id(t.id)
                             }
                         }
+                        .background(FilesTabStripGuard())
                         // Başka pencereden sürüklenen sekmenin bırakılacağı yer
                         .overlay(alignment: .leading) {
                             if let i = model.tabDropIndex {
