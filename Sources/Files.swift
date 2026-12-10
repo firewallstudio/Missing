@@ -1270,6 +1270,72 @@ enum FinderTags {
         windows.first { $0.window?.windowNumber == number }
     }
 
+    // MARK: Sekme sürükleme (pencereler arası)
+
+    /// Noktadaki en üstteki Dosyalar penceresinin sekme çubuğu ve bırakma sırası (nokta pencerenin başka yerindeyse nil)
+    func tabDropTarget(at screen: NSPoint) -> (FilesWindowController, Int)? {
+        let order = NSApp.orderedWindows
+        let front = windows.sorted { a, b in
+            (order.firstIndex { $0 === a.window } ?? .max) < (order.firstIndex { $0 === b.window } ?? .max)
+        }
+        for c in front {
+            guard let w = c.window, w.isVisible, !w.isMiniaturized, w.frame.contains(screen) else { continue }
+            return c.tabDropIndex(at: screen).map { (c, $0) }
+        }
+        return nil
+    }
+
+    /// Bırakma çizgisi yalnız hedef pencerede görünür
+    func setTabDropHighlight(_ target: (FilesWindowController, Int)?) {
+        for c in windows {
+            let v: Int? = c === target?.0 ? target?.1 : nil
+            if c.model.tabDropIndex != v { c.model.tabDropIndex = v }
+        }
+    }
+
+    /// Sekmeyi başka pencerenin çubuğuna taşı (geçmişi ve seçimiyle). Kaynakta başka sekme kalmadıysa o pencere kapanır.
+    func moveTab(_ id: UUID, from source: FilesWindowController, to target: FilesWindowController, at index: Int) {
+        guard source !== target, windows.contains(where: { $0 === target }) else { return }
+        if let t = source.model.detachTab(id) {
+            target.model.insertTab(t, at: index)
+        } else if let t = source.model.tabs.first(where: { $0.id == id }) {
+            // Son sekme: pencere kapanırken taşınan sekmeyi durdurmasın diye yerine geçici bir sekme konur
+            let placeholder = FilesTab(url: t.url)
+            source.model.tabs = [placeholder]
+            source.model.currentID = placeholder.id
+            target.model.insertTab(t, at: index)
+            source.window?.close()
+        } else {
+            return
+        }
+        target.bringToFront()
+    }
+
+    /// Sekmeyi bırakıldığı yerde kendi penceresine ayır. Pencerenin tek sekmesiyse pencere oraya taşınır.
+    func tearOff(_ id: UUID, from source: FilesWindowController, at screen: NSPoint) {
+        // Yeni pencerede imlecin altına gelecek yer: ilk sekmenin üstü
+        func place(_ w: NSWindow) {
+            var top = NSPoint(x: screen.x - 150, y: screen.y + 20)
+            if let vf = (NSScreen.screens.first { $0.frame.contains(screen) } ?? w.screen)?.visibleFrame {
+                top.x = min(max(top.x, vf.minX - w.frame.width + 200), vf.maxX - 200)
+                top.y = min(max(top.y, vf.minY + 120), vf.maxY)
+            }
+            w.setFrameTopLeftPoint(top)
+        }
+        guard let t = source.model.detachTab(id) else {
+            if let w = source.window { place(w) }
+            return
+        }
+        let c = FilesWindowController(urls: [t.url], selected: 0, cascadeFrom: nil, adopting: t)
+        if let w = c.window {
+            if let s = source.window { w.setFrame(NSRect(origin: w.frame.origin, size: s.frame.size), display: false) }
+            place(w)
+        }
+        windows.append(c)
+        becomeRegular()
+        c.bringToFront()
+    }
+
     func closed(_ c: FilesWindowController) {
         windows.removeAll { $0 === c }
         if windows.isEmpty {

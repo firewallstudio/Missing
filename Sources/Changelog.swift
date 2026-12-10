@@ -16,6 +16,14 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.10.1", items: [
+            ("Dosyalar: sekmeyi sekme çubuğunun dışına çekince kendi penceresine ayrılır, başka bir Dosyalar penceresinin sekme çubuğuna bırakınca oraya taşınır; sekme geçmişini ve seçimini korur. + üzerine bırakılan klasör yeni sekmede açılır",
+             "Files: drag a tab out of the tab bar to give it its own window, or onto another Files window's tab bar to move it there; the tab keeps its history and selection. A folder dropped on + opens in a new tab"),
+            ("Dosyalar: önizleme başka bir ekrana sürüklenince artık kaybolmuyor",
+             "Files: the preview no longer disappears when you drag it to another display"),
+            ("Tanılama kayıtları: Missing donarsa, çökerse ya da işlemciyi bir süre meşgul ederse o sırada ne yaptığını ~/Library/Logs/Missing klasörüne yazar; önceki çalışma düzgün kapanmadıysa sonraki açılışta bunu not eder. Dosyalar bu Mac'te kalır, içlerinde dosya ya da klasör adı yoktur. Ayarlar › Hakkında › Kayıtları göster klasörü açar",
+             "Diagnostic logs: when Missing hangs, crashes or keeps the processor busy for a while, it writes what it was doing to ~/Library/Logs/Missing, and notes at the next launch if the last run did not quit normally. The files stay on this Mac and hold no file or folder names. Settings › About › Show Logs opens the folder"),
+        ]),
         ChangelogEntry(version: "4.10.0", items: [
             ("Kurulum baştan yapıldı: her özellik tek tek listelenir ve sen seçene kadar kapalıdır. Erişilebilirlik isteyen özelliklerde sarı bir işaret var; her özelliğin yanındaki bilgi düğmesi (Ayarlar › Özellikler'de de) ne yaptığını ve neye ihtiyaç duyduğunu anlatır. İzin adımında yalnız seçtiklerinin istediği izinler çıkar; ilk sayfada Ayar dosyasından al… var",
              "Setup redone: every feature is listed on its own and stays off until you choose it. Features that need Accessibility carry a yellow mark, and the info button beside each feature (also in Settings › Features) explains what it does and what it needs. The permissions step lists only what your choices need; the first page has Import a settings file…"),

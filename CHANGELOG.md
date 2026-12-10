@@ -2,6 +2,12 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.10.1
+
+- Files: drag a tab out of the tab bar to give it its own window, or onto another Files window's tab bar to move it there; the tab keeps its history and selection. A folder dropped on + opens in a new tab
+- Files: the preview no longer disappears when you drag it to another display
+- Diagnostic logs: when Missing hangs, crashes or keeps the processor busy for a while, it writes what it was doing to ~/Library/Logs/Missing, and notes at the next launch if the last run did not quit normally. The files stay on this Mac and hold no file or folder names. Settings › About › Show Logs opens the folder
+
 ## 4.10.0
 
 - Setup redone: every feature is listed on its own and stays off until you choose it. Features that need Accessibility carry a yellow mark, and the info button beside each feature (also in Settings › Features) explains what it does and what it needs. The permissions step lists only what your choices need; the first page has Import a settings file…

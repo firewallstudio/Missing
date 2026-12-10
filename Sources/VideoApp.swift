@@ -517,6 +517,7 @@ struct VideoQuitSequence: Equatable {
         // Pencereler geri getirilmez (yalnız bu süreçte geçerli kayıt; hiçbir alana yazılmaz)
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
         let app = NSApplication.shared
+        Diag.start(role: .video)   // donma / çökme kayıtları (Missing'inkilerle aynı klasörde, video.log)
         let d = VideoAppDelegate()
         delegate = d
         app.delegate = d

@@ -246,6 +246,8 @@ private let englishStrings: [String: String] = [
     "Açılışta ve 6 saatte bir GitHub'a bakar; yeni sürüm olunca haber verir": "Checks GitHub at launch and every 6 hours; lets you know when a new version is out",
     "Son denetim: %@": "Last checked: %@",
     "GitHub'da aç": "Open on GitHub",
+    "Kayıtları göster": "Show Logs",
+    "Donma ve çökme kayıtları yalnız bu Mac'te durur, hiçbir yere gönderilmez": "Hang and crash logs stay on this Mac and are never sent anywhere",
     "Başlangıç": "Startup",
     "Girişte başlat": "Launch at login",
     "Uygulama /Applications klasöründe olmalı": "The app must be in the /Applications folder",

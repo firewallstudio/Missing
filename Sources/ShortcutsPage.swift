@@ -731,6 +731,8 @@ struct AboutPage: View {
             }
             HStack(spacing: 10) {
                 Button(L("GitHub'da aç")) { NSWorkspace.shared.open(URL(string: "https://github.com/\(UpdateConfig.repo)")!) }
+                Button(L("Kayıtları göster")) { Diag.reveal() }
+                    .help(L("Donma ve çökme kayıtları yalnız bu Mac'te durur, hiçbir yere gönderilmez"))
                 Text("Firewall Studio").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.45))
             }
             AlsoTrySection(apps: AlsoTry.visibleApps)

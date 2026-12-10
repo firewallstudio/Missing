@@ -620,6 +620,7 @@ import UserNotifications
             case .videoListener: VideoLauncher.listen()   // Missing Video kaydettiği dosyayı haber verir
             case .menuBarApp:
                 let app = NSApplication.shared
+                Diag.start(role: .missing)   // donma / çökme kayıtları (~/Library/Logs/Missing)
                 let delegate = AppDelegate()
                 app.delegate = delegate
                 app.setActivationPolicy(.accessory)

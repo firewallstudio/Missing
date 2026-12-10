@@ -285,12 +285,15 @@ final class FilesPreviewWindow: NSPanel {
     var doubleClickResetsZoom: (NSPoint) -> Bool = { _ in false }
     /// Büyütülmüş videoda kaydırma görüntüyü gezdirdiyse true (AVPlayerView kendisi kaydırmaz)
     var scrollPansVideo: (NSEvent) -> Bool = { _ in false }
+    /// Sol tuşa basıldı (sürükleme başlıyor olabilir)
+    var onLeftMouseDown: (() -> Void)?
 
     override var canBecomeKey: Bool { markupActive }
     override var canBecomeMain: Bool { false }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .scrollWheel, scrollPansVideo(event) { return }
+        if event.type == .leftMouseDown { onLeftMouseDown?() }
         if !markupActive, event.type == .leftMouseDown, event.clickCount == 2, doubleClickResetsZoom(event.locationInWindow) {
             return
         }
@@ -760,6 +763,8 @@ final class FilesPreviewRootView: NSView {
     private var pendingPresent: (() -> Void)?
     /// İşaretlerken yok sayılan son seçim (işaretler bırakılınca önizleme ona döner)
     var markupIgnored: (urls: [URL], index: Int)?
+    /// Sol tuş basılıyken pencerenin sürüklenip sürüklenmediği izleniyor
+    private var trackingPress = false
 
     var isVisible: Bool { (panel?.isVisible == true || pendingPresent != nil) && !closing }
 
@@ -840,6 +845,7 @@ final class FilesPreviewRootView: NSView {
             } else {
                 panel.setFrame(target, display: false)
             }
+            panel.level = window.level
             window.addChildWindow(panel, ordered: .above)
             panel.orderFront(nil)
             // Önizleme hiç anahtar / ana olmaz: OptionZoom'un Dosyalar pencereleri listesine (Mouse motoru ⌥ + tekerleği
@@ -886,7 +892,7 @@ final class FilesPreviewRootView: NSView {
         pending = nil
         guard animated else { finishClose(); return }
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let src = reduce ? nil : model.current.flatMap(sourceFrame).flatMap { visible($0) }
+        let src = reduce || panel.parent == nil ? nil : model.current.flatMap(sourceFrame).flatMap { visible($0) }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = reduce ? 0.12 : 0.16
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
@@ -905,6 +911,8 @@ final class FilesPreviewRootView: NSView {
         guard let panel else { closing = false; return }
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
+        panel.level = .normal
+        trackingPress = false
         OptionZoomController.shared.refreshWindows()
         panel.alphaValue = 1
         stopMedia()   // video / ses dursun
@@ -946,6 +954,7 @@ final class FilesPreviewRootView: NSView {
         p.contentView = r
         p.contentArea = { [weak r] in r?.contentArea ?? .zero }
         p.onDoubleClickContent = { [weak self] in self?.openCurrent() }
+        p.onLeftMouseDown = { [weak self] in self?.trackPress() }
         // Büyütülmüş resimde çift tık önce sığdırır (açmaz)
         p.doubleClickResetsZoom = { [weak r] pt in
             if let v = r?.playerView, v.isZoomed, !v.isHidden, v.convert(v.bounds, to: nil).contains(pt) {
@@ -1245,7 +1254,9 @@ final class FilesPreviewRootView: NSView {
     /// izin verdiği en büyük boy; küçük resimler en çok 3 kat. Diğerleri: doğal oranla görünür alanın ~%70'i.
     /// Dosyalar penceresinin ekranında ortalanır (keepCenter: şimdiki merkezde kalır), ekrandan taşmaz.
     func fittedFrame(keepCenter: Bool = false) -> NSRect {
-        let screen = host?.screen ?? panel?.screen ?? NSScreen.main
+        // Açıkken kendi ekranında kalır (başka ekrana sürüklenmiş olabilir); açılırken Dosyalar penceresinin ekranı
+        let own = panel.flatMap { $0.isVisible && keepCenter ? Self.screen(of: $0) : nil }
+        let screen = own ?? host?.screen ?? panel?.screen ?? NSScreen.main
         let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let t = FilesThemeStore.shared.theme
         let header = FilesPreviewLayout.headerHeight(t)
@@ -1311,6 +1322,15 @@ final class FilesPreviewRootView: NSView {
                 MainActor.assumeIsolated { self?.close(animated: false) }
             })
         }
+        // Dosyalar penceresi önizlemenin bulunduğu ekrana gelince önizleme yeniden ona bağlanır
+        for name in [NSWindow.didChangeScreenNotification, NSWindow.didMoveNotification] {
+            hostObservers.append(nc.addObserver(forName: name, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.panel?.parent == nil, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+                    self.syncAttachment(detachAllowed: false)
+                }
+            })
+        }
         // Başka bir pencere ana olunca (ör. ikinci Dosyalar penceresi) önizleme kapanır; uygulama arkaya geçince panel kendiliğinden gizlenir
         hostObservers.append(nc.addObserver(forName: NSWindow.didResignMainNotification, object: w, queue: .main) { [weak self] _ in
             DispatchQueue.main.async {
@@ -1320,6 +1340,61 @@ final class FilesPreviewRootView: NSView {
                 }
             }
         })
+    }
+
+    // MARK: Başka ekrana sürükleme
+
+    // Çocuk pencere üst penceresinin Space'ine bağlıdır: ekranların ayrı Space'i varken (macOS'un varsayılanı)
+    // önizleme başka ekrana sürüklenince kaybolur. Bu yüzden sürüklenirken ve Dosyalar penceresinden başka bir
+    // ekrandayken bağı çözülür (üstte kalsın diye yüzen düzeyde durur); aynı ekrana dönünce yeniden bağlanır.
+
+    /// Pencerenin ortasının bulunduğu ekran
+    static func screen(of w: NSWindow) -> NSScreen? {
+        let c = NSPoint(x: w.frame.midX, y: w.frame.midY)
+        return NSScreen.screens.first { $0.frame.contains(c) } ?? w.screen
+    }
+
+    private func detach() {
+        guard let panel, let parent = panel.parent else { return }
+        parent.removeChildWindow(panel)
+        panel.level = .floating
+        panel.orderFront(nil)
+    }
+
+    /// Aynı ekrandaysa bağla; değilse (yalnız `detachAllowed` ise) bağı çöz
+    private func syncAttachment(detachAllowed: Bool) {
+        guard let panel, let host, panel.isVisible, !closing else { return }
+        if Self.screen(of: panel) == Self.screen(of: host) {
+            guard panel.parent == nil else { return }
+            panel.level = host.level
+            host.addChildWindow(panel, ordered: .above)
+        } else if detachAllowed {
+            detach()
+        }
+    }
+
+    /// Önizlemede sol tuşa basıldı: tuş bırakılana kadar yerine bakılır; pencere kımıldadıysa (sürükleniyor) bağ hemen
+    /// çözülür, bırakılınca bulunduğu ekrana göre yeniden karar verilir. Düz tıklamada hiçbir şey değişmez.
+    private func trackPress() {
+        guard !trackingPress, let panel, panel.isVisible, !closing else { return }
+        trackingPress = true
+        pollPress(from: panel.frame.origin)
+    }
+
+    private func pollPress(from start: NSPoint) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.trackingPress else { return }
+                guard let panel = self.panel, panel.isVisible, !self.closing else { self.trackingPress = false; return }
+                if NSEvent.pressedMouseButtons & 1 != 0 {
+                    if panel.frame.origin != start { self.detach() }
+                    self.pollPress(from: start)
+                } else {
+                    self.trackingPress = false
+                    self.syncAttachment(detachAllowed: true)
+                }
+            }
+        }
     }
 
     private func unwatchHost() {
@@ -1366,6 +1441,12 @@ final class FilesPreviewRootView: NSView {
         return NSSize(width: cw + 2, height: ch + header + 1)
     }
     func windowDidResize(_ notification: Notification) { panel?.invalidateShadow() }
+
+    /// Önizleme başka ekrana geçti (ör. pencere yöneticisi ya da kısayolla taşındı): bağ o ekrana göre
+    func windowDidChangeScreen(_ notification: Notification) {
+        guard !trackingPress, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        syncAttachment(detachAllowed: true)
+    }
 }
 
 // MARK: - Çerçeve (SwiftUI)

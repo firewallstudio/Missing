@@ -90,6 +90,10 @@ else
   mv "$BUILD/$EXE-$ARCH" "$BUILD/$EXE"
   mv "$BUILD/tile-$ARCH" "$BUILD/tile"
 fi
+# Simgeli kopya: donma / çökme kayıtlarındaki "Missing + 0x…" adreslerinin adları buradan çıkar (tools/symbolicate.sh)
+if [[ -n "${SYMBOLS_DIR:-}" ]]; then
+  mkdir -p "$SYMBOLS_DIR" && cp "$BUILD/$EXE" "$SYMBOLS_DIR/Missing-$VERSION"
+fi
 strip -x "$BUILD/$EXE" 2>/dev/null || true
 
 rm -rf "$APP"

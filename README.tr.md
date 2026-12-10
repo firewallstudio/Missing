@@ -123,7 +123,7 @@ Missing'in Finder'dan ayrı, kendi dosya penceresi. **Ayarlar › Dosyalar**'dan
 
 - **Dört tema:** Missing, Finder, Windows ve Cam. Hepsi sistemin açık ya da koyu görünümüne uyar.
 - **Görünümler:** liste (**⌘1**), gerçek küçük resimli simgeler (**⌘2**) ve sütunlar (**⌘3**). **⇧⌘P** sağda bir önizleme bölmesi açar.
-- **Sekmeler:** **⌘T** yeni sekme açar; orta tuş ya da **⌘W** kapatır. Yol çubuğundaki bir klasöre orta tuşla ya da **⌘** ile tıklamak onu yandaki yeni sekmede açar. **⌘"** (ABD klavyesinde **⌘`**) sekmeleri ⌘Tab gibi kartlarla gösterir.
+- **Sekmeler:** **⌘T** yeni sekme açar; orta tuş ya da **⌘W** kapatır. Yol çubuğundaki bir klasöre orta tuşla ya da **⌘** ile tıklamak onu yandaki yeni sekmede açar. **⌘"** (ABD klavyesinde **⌘`**) sekmeleri ⌘Tab gibi kartlarla gösterir. Sekmeyi çubukta sürükleyerek sırasını değiştir, çubuğun dışına çekerek kendi penceresine ayır ya da başka bir Dosyalar penceresinin sekme çubuğuna bırakarak oraya taşı; **+** üzerine bırakılan klasör yeni sekmede açılır.
 - **Adres çubuğu:** yola tıkla ya da **⌘L**'ye bas, bir klasör yaz. **⇧⌘G** bir klasöre gider.
 - **Arama (⌘Space):** dosya aramayı bulunduğun klasörde açar; **Tab** aramayı bütün Mac'e genişletir.
 - **Önizleme (Space):** temaya uyan bir önizleme penceresi; odağı almaz, oklar seçimi değiştirmeye devam eder. İki parmakla kıstırmak ya da **⌥** + fare tekerleği fotoğrafı ve videoyu işaretçiye doğru yakınlaştırır; çift tık geri döndürür.
@@ -278,7 +278,7 @@ Kenar çubuğunun üstündeki **arama kutusu** özellikleri ve ayarları adında
 - **Tam Disk Erişimi:** isteğe bağlı, bütün diskte arama için.
 - Ekolayzır ve ses dengeleyici bir kez ses kaydı izni ister; hiçbir şey kaydedilmez.
 
-Mac'inden hiçbir şey çıkmaz. Tek ağ istekleri GitHub Releases'teki güncelleme denetimi ve indirmesidir; otomatik denetim kapatılabilir. Dosya arama sadece bu Mac'te dosya adlarının indeksini tutar, dosya içeriklerini asla okumaz.
+Mac'inden hiçbir şey çıkmaz. Tek ağ istekleri GitHub Releases'teki güncelleme denetimi ve indirmesidir; otomatik denetim kapatılabilir. Dosya arama sadece bu Mac'te dosya adlarının indeksini tutar, dosya içeriklerini asla okumaz. Missing donarsa, çökerse ya da işlemciyi uzun süre meşgul ederse o sırada ne yaptığını `~/Library/Logs/Missing` klasörüne yazar (**Ayarlar › Hakkında › Kayıtları göster**); bu dosyalar bu Mac'te kalır, içlerinde dosya ya da klasör adı yoktur.
 
 ## Kurulum ve güncelleme
 

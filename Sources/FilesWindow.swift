@@ -421,6 +421,30 @@ final class SearchToken: @unchecked Sendable {
         currentID = t[min(max(0, selected), t.count - 1)].id
     }
 
+    /// Başka pencereden gelen sekmeyle (ayrılan sekme): geçmişi, seçimi ve kaydırması korunur
+    init(tab: FilesTab) {
+        tabs = [tab]
+        currentID = tab.id
+    }
+
+    /// Sekme sürüklenirken bu pencerenin çubuğunda bırakılacağı yer (çizgi olarak gösterilir)
+    @Published var tabDropIndex: Int?
+
+    /// Sekmeyi durdurmadan çıkar (başka pencereye taşınıyor). Son sekmeyse nil: pencere sekmesiz kalamaz.
+    func detachTab(_ id: UUID) -> FilesTab? {
+        guard tabs.count > 1, let i = tabs.firstIndex(where: { $0.id == id }) else { return nil }
+        let t = tabs.remove(at: i)
+        if currentID == id { currentID = tabs[min(i, tabs.count - 1)].id }
+        return t
+    }
+
+    /// Başka pencereden gelen sekmeyi sıraya koy ve seç
+    func insertTab(_ t: FilesTab, at index: Int) {
+        guard !tabs.contains(where: { $0.id == t.id }) else { return }
+        tabs.insert(t, at: min(max(0, index), tabs.count))
+        currentID = t.id
+    }
+
     var current: FilesTab { tabs.first { $0.id == currentID } ?? tabs[0] }
     var currentIndex: Int { tabs.firstIndex { $0.id == currentID } ?? 0 }
 
@@ -463,8 +487,9 @@ private final class FilesNSWindow: NSWindow {
     private var bag = Set<AnyCancellable>()
     private var tabBag = Set<AnyCancellable>()
 
-    init(urls: [URL], selected: Int, cascadeFrom: NSWindow?) {
-        model = FilesWindowModel(urls: urls, selected: selected)
+    /// adopting: başka pencereden ayrılan sekme (verilirse urls yok sayılır)
+    init(urls: [URL], selected: Int, cascadeFrom: NSWindow?, adopting: FilesTab? = nil) {
+        model = adopting.map { FilesWindowModel(tab: $0) } ?? FilesWindowModel(urls: urls, selected: selected)
         let w = FilesNSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -644,6 +669,17 @@ private final class FilesNSWindow: NSWindow {
 
     func close(tabID: UUID) {
         if !model.closeTab(tabID) { window?.performClose(nil) }
+    }
+
+    /// Ekrandaki nokta bu pencerenin sekme çubuğundaysa bırakma sırası (kaçıncı sekmenin önü), değilse nil.
+    /// slack: çubuğun üstünde ve altında sayılan pay.
+    func tabDropIndex(at screen: NSPoint, slack: CGFloat = 12) -> Int? {
+        guard let w = window, w.isVisible, !w.isMiniaturized, w.frame.contains(screen) else { return nil }
+        let frames = model.tabs.compactMap { model.tabFrames[$0.id] }
+        guard let top = frames.map(\.minY).min(), let bottom = frames.map(\.maxY).max() else { return nil }
+        let x = screen.x - w.frame.minX, y = w.frame.maxY - screen.y
+        guard y >= top - slack, y <= bottom + slack else { return nil }
+        return frames.filter { $0.midX < x }.count
     }
 
     // MARK: Menü eylemleri
@@ -1165,6 +1201,15 @@ struct FilesTabStrip: View {
                                     .id(t.id)
                             }
                         }
+                        // Başka pencereden sürüklenen sekmenin bırakılacağı yer
+                        .overlay(alignment: .leading) {
+                            if let i = model.tabDropIndex {
+                                Capsule().fill(p.accent)
+                                    .frame(width: 2.5, height: m.chipH - 6)
+                                    .offset(x: max(0, CGFloat(min(i, model.tabs.count)) * (w + m.spacing) - m.spacing / 2 - 1.25))
+                                    .allowsHitTesting(false)
+                            }
+                        }
                         // Missing: sekmeler tek bir koyu kabın içinde (Safari gibi), seçili olan kabarık
                         .padding(p.theme == .missing ? 2 : 0)
                         .background {
@@ -1186,6 +1231,14 @@ struct FilesTabStrip: View {
                 .buttonStyle(ToolButtonStyle())
                 .foregroundStyle(p.fg.opacity(0.6))
                 .help(L("Yeni sekme") + "  ⌘T")
+                // Artıya bırakılan klasörler yeni sekmede açılır
+                .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
+                    loadFileURLs(providers) { urls in
+                        let dirs = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+                        for (i, u) in dirs.enumerated() { model.addTab(u, select: i == dirs.count - 1) }
+                    }
+                    return true
+                }
                 .padding(.leading, p.theme == .finder ? 2 : 4)
                 Spacer(minLength: 0)
             }
@@ -1207,6 +1260,8 @@ private struct FilesTabChip: View {
     @State private var hover = false
     @State private var dropTarget = false
     @State private var drag: CGFloat = 0
+    /// Sekme çubuğun dışına sürükleniyor (ayrılacak ya da başka pencereye bırakılacak)
+    @State private var tearing = false
 
     var body: some View {
         let selected = model.currentID == tab.id
@@ -1252,17 +1307,40 @@ private struct FilesTabChip: View {
             }
         }
         .contentShape(Rectangle())
+        .opacity(tearing ? 0.35 : 1)
         .offset(x: drag)
         .zIndex(drag != 0 ? 1 : (selected ? 0.5 : 0))
         .background(GeometryReader { g in
             Color.clear.preference(key: TabFramesKey.self, value: [tab.id: g.frame(in: .named("files"))])
         })
         .onHover { hover = $0 }
+        // Sürükleme yarıda kesilirse (sekme o sırada kapandı) imleçteki görüntü ve çizgi kalmasın
+        .onDisappear {
+            guard tearing else { return }
+            FilesTabDragGhost.shared.hide()
+            FilesManager.shared.setTabDropHighlight(nil)
+        }
         .onTapGesture { model.currentID = tab.id }
         .gesture(
             DragGesture(minimumDistance: 8)
                 .onChanged { v in
                     model.currentID = tab.id
+                    // Çubuğun dışına çıktıysa: imleci izleyen küçük sekme; başka pencerenin çubuğundaysa orada çizgi
+                    let mouse = NSEvent.mouseLocation
+                    let manager = FilesManager.shared
+                    if controller.tabDropIndex(at: mouse, slack: 28) == nil {
+                        tearing = true
+                        drag = 0
+                        FilesTabDragGhost.shared.show(title: tab.title, icon: FileIcons.shared.icon(tab.url), at: mouse)
+                        let target = manager.tabDropTarget(at: mouse)
+                        manager.setTabDropHighlight(target?.0 === controller ? nil : target)
+                        return
+                    }
+                    if tearing {
+                        tearing = false
+                        FilesTabDragGhost.shared.hide()
+                        manager.setTabDropHighlight(nil)
+                    }
                     drag = v.translation.width
                     if drag > step * 0.6, index < model.tabs.count - 1 {
                         model.moveTab(tab.id, by: 1)
@@ -1272,7 +1350,26 @@ private struct FilesTabChip: View {
                         drag += step
                     }
                 }
-                .onEnded { _ in withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { drag = 0 } }
+                .onEnded { _ in
+                    if tearing {
+                        tearing = false
+                        let mouse = NSEvent.mouseLocation
+                        let manager = FilesManager.shared
+                        let target = manager.tabDropTarget(at: mouse)
+                        FilesTabDragGhost.shared.hide()
+                        manager.setTabDropHighlight(nil)
+                        let id = tab.id
+                        // Hareket bittikten sonra: taşıma bu görünümü ağaçtan çıkarır
+                        DispatchQueue.main.async {
+                            if let (c, i) = target {
+                                if c !== controller { manager.moveTab(id, from: controller, to: c, at: i) }
+                            } else {
+                                manager.tearOff(id, from: controller, at: mouse)
+                            }
+                        }
+                    }
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { drag = 0 }
+                }
         )
         .onDrop(of: [UTType.fileURL], isTargeted: $dropTarget) { providers in
             let dest = tab.url
@@ -1319,6 +1416,60 @@ private struct FilesTabChip: View {
         case .finder:
             Rectangle()
                 .fill(dropTarget ? drop : selected ? p.finderChrome : p.fg.opacity(hover ? 0.05 : 0))
+        }
+    }
+}
+
+/// Çubuğun dışına sürüklenen sekmenin imleci izleyen küçük görüntüsü (tık almaz, odak almaz)
+@MainActor final class FilesTabDragGhost {
+    static let shared = FilesTabDragGhost()
+    private var panel: NSPanel?
+    private var shownTitle = ""
+    private static let size = NSSize(width: 190, height: 30)
+
+    func show(title: String, icon: NSImage, at mouse: NSPoint) {
+        let p = panel ?? make()
+        panel = p
+        if shownTitle != title || !p.isVisible {
+            shownTitle = title
+            p.contentView = NSHostingView(rootView: Chip(title: title, icon: icon))
+        }
+        p.setFrame(NSRect(x: mouse.x - Self.size.width / 2, y: mouse.y - Self.size.height - 4,
+                          width: Self.size.width, height: Self.size.height), display: true)
+        if !p.isVisible { p.orderFrontRegardless() }
+    }
+
+    func hide() { panel?.orderOut(nil) }
+
+    private func make() -> NSPanel {
+        let p = NSPanel(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.level = .popUpMenu
+        p.ignoresMouseEvents = true
+        p.isReleasedWhenClosed = false
+        p.hidesOnDeactivate = false
+        p.collectionBehavior = [.fullScreenAuxiliary, .canJoinAllSpaces]
+        p.animationBehavior = .none
+        return p
+    }
+
+    private struct Chip: View {
+        let title: String
+        let icon: NSImage
+
+        var body: some View {
+            HStack(spacing: 6) {
+                Image(nsImage: icon).resizable().frame(width: 15, height: 15)
+                Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(nsColor: .windowBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
         }
     }
 }

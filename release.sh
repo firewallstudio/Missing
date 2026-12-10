@@ -45,7 +45,7 @@ fi
 if [[ $DRY == 0 ]]; then git push -q origin "$TAG" 2>/dev/null || true; fi
 
 # Derle ve imzala
-SIGN_IDENTITY="$IDENTITY" ./build.sh --universal --version "$VERSION"
+SIGN_IDENTITY="$IDENTITY" SYMBOLS_DIR="$PWD/symbols" ./build.sh --universal --version "$VERSION"
 
 # Güncelleyicinin ve install.sh'in kuralıyla doğrula
 REQ="$(sed -n "s/^REQ='\(.*\)'$/\1/p" install.sh)"

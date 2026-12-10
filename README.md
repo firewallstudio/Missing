@@ -123,7 +123,7 @@ Missing's own file window, separate from Finder. Open it from **Settings › Fil
 
 - **Four themes:** Missing, Finder, Windows and Glass. All follow the system's light or dark mode.
 - **Views:** list (**⌘1**), icons with real thumbnails (**⌘2**) and columns (**⌘3**). **⇧⌘P** opens a preview pane on the right.
-- **Tabs:** **⌘T** opens one; a middle-click or **⌘W** closes it. A middle-click or **⌘**-click on a folder in the path bar opens it in a new tab next to the current one. **⌘"** (**⌘`** on US keyboards) shows your tabs as cards, like ⌘Tab.
+- **Tabs:** **⌘T** opens one; a middle-click or **⌘W** closes it. A middle-click or **⌘**-click on a folder in the path bar opens it in a new tab next to the current one. **⌘"** (**⌘`** on US keyboards) shows your tabs as cards, like ⌘Tab. Drag a tab along the bar to reorder it, out of the bar to give it its own window, or onto another Files window's tab bar to move it there; a folder dropped on **+** opens in a new tab.
 - **Address bar:** click the path or press **⌘L** and type a folder. **⇧⌘G** goes to a folder.
 - **Search (⌘Space):** opens file search in the folder you are in; **Tab** widens it to the whole Mac.
 - **Preview (Space):** a preview window in the theme's style that does not take focus, so the arrow keys keep moving the selection. Pinch, or **⌥** + scroll wheel, zooms a picture or a video toward the pointer; double-click goes back.
@@ -278,7 +278,7 @@ On first launch every feature is listed on its own, off until you choose it; a y
 - **Full Disk Access:** optional, for searching the whole disk.
 - The equalizer and the leveler ask once for audio recording permission; nothing is recorded.
 
-Nothing leaves your Mac. The only network requests are the update check and download from GitHub Releases, and automatic checks can be turned off. File search keeps an index of file names on this Mac only and never reads file contents.
+Nothing leaves your Mac. The only network requests are the update check and download from GitHub Releases, and automatic checks can be turned off. File search keeps an index of file names on this Mac only and never reads file contents. If Missing hangs, crashes or keeps the processor busy, it writes what it was doing to `~/Library/Logs/Missing` (**Settings › About › Show Logs**); those files stay on this Mac and hold no file or folder names.
 
 ## Install and update
 
