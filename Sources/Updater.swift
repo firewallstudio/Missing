@@ -335,7 +335,10 @@ final class Updater: ObservableObject {
     @MainActor private static func relaunch(_ app: URL) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", app.path]
+        // Eski kopya gerçekten kapanana kadar bekle (kayıt durdurulurken çıkış gecikebilir; en çok 30 sn):
+        // sabit 1 sn beklemede yeni kopya eskisini görüp kendini kapatıyor, Missing hiç açılmıyordu
+        p.arguments = ["-c", "i=0; while /bin/kill -0 \"$1\" 2>/dev/null && [ $i -lt 150 ]; do sleep 0.2; i=$((i+1)); done; sleep 0.4; /usr/bin/open \"$0\"",
+                       app.path, "\(getpid())"]
         try? p.run()
         NSApp.terminate(nil)
     }

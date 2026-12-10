@@ -186,21 +186,21 @@ enum FeatureID: String, CaseIterable, Identifiable {
         case .grouped: return L("⌘Tab'da Tarayıcılar · Projeler · Uygulamalar · Klasörler bölümleri")
         case .deepScan: return L("Diğer masaüstlerindeki ve tam ekrandaki pencereler de ⌘Tab'da")
         case .browserProfiles: return L("⌘Tab kartlarında tarayıcı profilinin rozeti")
-        case .tile: return L("⌘< ile pencereleri bölmelere yerleştir")
+        case .tile: return ShortcutText.tile
         case .snapBar: return L("Pencereyi başlığından tutup sürükleyince ekranın üst ortasında küçük bir çıkıntı belirir. Oraya götür, düzen ve bölmeyi seç, bırak: pencere oraya yerleşir (Windows'taki gibi).")
         case .audioHotkey: return L("%@ ile çıkış cihazını değiştir", DeviceStore.shared.hotkeyChoice.symbol)
         case .appAudio: return L("Uygulama öne gelince ses ona atadığın cihaza geçer")
         case .equalizer: return L("Sistemin sesi için 10 bant; sürücü gerekmez")
         case .leveler: return L("Kısık sesi açar, yüksek sesi kısar: her ses aynı yükseklikte")
         case .monitorVolumeKeys: return L("Ses monitörden çıkarken klavyenin ses tuşları monitörün sesini değiştirir")
-        case .capture: return "⌘⇧3 · ⌘⇧4 · ⌘⇧5 · ⌘⇧6"
+        case .capture: return ShortcutText.capture.isEmpty ? L("Ekran görüntüsü ve kayıt") : ShortcutText.capture
         case .monitors: return L("Menü çubuğunda parlaklık ve ses kaydırıcıları")
         case .files: return L("Missing'in kendi dosya penceresi: sekmeler, Quick Look, sürükle-bırak")
-        case .filesTabSwitcher: return L("⌘\" ile sekmeler arasında, ⌘Tab gibi")
-        case .finderReplacement: return L("Finder'da göster ve masaüstündeki klasörler Dosyalar'da açılır")
+        case .filesTabSwitcher: return ShortcutText.filesTabs
+        case .finderReplacement: return L("Başka uygulamalardaki “Finder'da göster” Dosyalar'da açılır")
         case .finderDock: return L("Dock'ta Finder'a tıklayınca Dosyalar açılır")
         case .broll: return L("Seçili görsel ve videolardan geçişli kısa video; sağ tık menüsünde")
-        case .fileSearch: return L("Finder öndeyken ⌘Space · Spotlight gibi, sadece dosya adları")
+        case .fileSearch: return ShortcutText.fileSearch
         case .finderMouseNav: return L("Farenin yan tuşlarıyla klasörlerde geri / ileri")
         case .dockDrag: return L("Dosyayı Dock'taki uygulamanın üstüne getirince hemen açılır")
         case .mouse: return L("Yumuşak kaydırma · imleç hızı · fare tuşları · uygulamaya göre ayar")
@@ -383,6 +383,7 @@ enum FeatureID: String, CaseIterable, Identifiable {
         var changed: Set<FeatureID> = []
         var susp = Self.suspended
         susp.remove(rawValue)   // elle açıldı ya da kapandı: artık askıda değil
+        PermissionLegacy.forget(self)   // kullanıcı kendisi seçti: açınca izin sorabilir
         if rawOn != on { writeRaw(on); changed.insert(self) }
         if on {
             Self.resume(childrenOf: self, &susp, &changed)
@@ -392,6 +393,41 @@ enum FeatureID: String, CaseIterable, Identifiable {
         Self.suspended = susp
         Self.apply(changed, model: model)
     }
+
+    /// Kurulumun seçimi, Ayarlar › Özellikler'deki düğmelerle aynı sonuç: kullanıcının değiştirdiği her özellik,
+    /// orada basılacağı sırayla aynı yoldan (set) geçer: önce açılan ana özellikler, sonra bağlı özellikler, sonra
+    /// kapanan ana özellikler. Ana özelliği kapalı kalan bağlı özellik seçildiyse askıda hatırlanır (Ayarlar'da:
+    /// ana özelliği aç, onu aç, ana özelliği kapat), seçilmediyse askıdan çıkar. Dokunulmayan özellik ana
+    /// özelliğini izler (gruplu görünüm bağlı olduğu değiştiriciyle gider; başka değiştiricinin ayarı değişmez).
+    /// Uygulama ertelenir: sonunda yalnız bayrağı gerçekten değişenler bir kez uygulanır (askıdaki bağlı özellik
+    /// ana özellikle bir an açılıp sonra kapanmaz, sisteme hiçbir ara durum gitmez).
+    static func applySelection(from initial: Set<FeatureID>, to final: Set<FeatureID>, model: SettingsModel?) {
+        let all = allCases.filter(\.isSupported)
+        let touched = Set(all.filter { initial.contains($0) != final.contains($0) })
+        guard !touched.isEmpty else { return }
+        let before = Dictionary(uniqueKeysWithValues: all.map { ($0, $0.rawOn) })
+        deferred = []
+        let roots = all.filter { $0.requires.isEmpty && touched.contains($0) }
+        for f in roots where final.contains(f) { f.set(true, model: model) }
+        var waiting: [FeatureID] = []
+        for f in all where !f.requires.isEmpty && touched.contains(f) {
+            if f.parentOn { f.set(final.contains(f), model: model) } else { waiting.append(f) }
+        }
+        for f in roots where !final.contains(f) { f.set(false, model: model) }
+        // Ana özelliği kapalı kalanlar: bayrak kapalı; seçildiyse askıda, seçilmediyse askıdan çıkar
+        var susp = suspended
+        for f in waiting {
+            PermissionLegacy.forget(f)
+            if f.rawOn { f.writeRaw(false) }
+            if final.contains(f) { susp.insert(f.rawValue) } else { susp.remove(f.rawValue) }
+        }
+        suspended = susp
+        deferred = nil
+        apply(Set(all.filter { before[$0] != $0.rawOn }), model: model)
+    }
+
+    /// Kurulum yazarken uygulama ertelenir (nil değilse apply yalnız toplar)
+    private static var deferred: Set<FeatureID>?
 
     /// Kapanan özelliğe bağlı, başka açık ana özelliği kalmamış açık özellikler kapanır ve hatırlanır
     private static func suspend(childrenOf f: FeatureID, _ susp: inout Set<String>, _ changed: inout Set<FeatureID>) {
@@ -414,8 +450,9 @@ enum FeatureID: String, CaseIterable, Identifiable {
 
     /// Değişen bayrakları çalışan parçalara uygula (denemelerde kapalı)
     static func apply(_ ids: Set<FeatureID>, model: SettingsModel?) {
+        guard deferred == nil else { deferred?.formUnion(ids); return }
         guard !ids.isEmpty else { model?.refresh(); return }
-        guard FeatureEnv.appliesChanges else { model?.refresh(); return }
+        guard FeatureEnv.appliesChanges else { model?.refresh(); FeatureEnv.onApplied?(); return }
         MainActor.assumeIsolated {
             for id in ids {
                 switch id {
@@ -446,7 +483,337 @@ enum FeatureID: String, CaseIterable, Identifiable {
             MenuBarLayoutStore.shared.objectWillChange.send()   // panel ve Menü Çubuğu sayfası yeni duruma göre
         }
         model?.refresh()
+        FeatureEnv.onApplied?()
     }
+}
+
+// MARK: - İzinler (tek bildirim: hangi özellik neyi ister)
+//
+// Her özelliğin açıkken istediği izinler burada bir kez yazılır; kurulum, Özellikler sayfası, İzinler sayfası,
+// menü panelindeki uyarı ve açılış hepsi buradan okur. Kapalı özellik hiçbir izin istemez.
+
+enum FeaturePermission: String, CaseIterable {
+    case accessibility, screenRecording, fullDiskAccess, automation, audioCapture, admin
+
+    var title: String {
+        switch self {
+        case .accessibility: return L("Erişilebilirlik")
+        case .screenRecording: return L("Ekran Kaydı")
+        case .fullDiskAccess: return L("Tam Disk Erişimi")
+        case .automation: return L("Otomasyon (Finder)")
+        case .audioCapture: return L("Ses kaydı")
+        case .admin: return L("Yönetici parolası")
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .accessibility: return "accessibility"
+        case .screenRecording: return "rectangle.dashed.badge.record"
+        case .fullDiskAccess: return "internaldrive"
+        case .automation: return "gearshape.2"
+        case .audioCapture: return "waveform"
+        case .admin: return "lock.fill"
+        }
+    }
+
+    /// Sistem Ayarları › Gizlilik'teki bölüm
+    var pane: String? {
+        switch self {
+        case .accessibility: return "Privacy_Accessibility"
+        case .screenRecording: return "Privacy_ScreenCapture"
+        case .fullDiskAccess: return "Privacy_AllFiles"
+        case .automation: return "Privacy_Automation"
+        case .audioCapture, .admin: return nil
+        }
+    }
+
+    /// Önceden verilebilir mi (kurulumun izin adımı ve İzinler sayfası listeler). Diğerlerini macOS
+    /// ilk kullanımda kendisi sorar: Finder'ı denetleme, ses kaydı, yönetici parolası.
+    var grantable: Bool { self == .accessibility || self == .screenRecording || self == .fullDiskAccess }
+
+    /// İsteğe bağlı: verilmese de özellik çalışır (Tam Disk Erişimi: yalnız korunan klasörlerde arama)
+    var optional: Bool { self == .fullDiskAccess }
+}
+
+extension FeatureID {
+    /// Açıkken istediği izinler (kanıtlar raporda; her vaka yazılı, yeni özellik eklenince derleyici sorar)
+    var permissions: [FeaturePermission] {
+        switch self {
+        // Ortak tuş yakalayıcı (Tab), pencereleri AX ile bulur / öne getirir; önizlemeler ekran görüntüsü
+        case .cmdTab, .optTab: return [.accessibility, .screenRecording]
+        case .grouped: return [.screenRecording]                          // açılınca önizlemeleri açar
+        case .deepScan, .browserProfiles: return [.accessibility]          // diğer masaüstlerindeki pencereler / profil düğmesi AX ile
+        case .tile, .snapBar: return [.accessibility]                      // ⌘< ve pencere taşıma AX ile
+        case .audioHotkey: return [.accessibility]                         // ortak tuş yakalayıcı
+        case .appAudio, .monitors, .broll, .finderReplacement, .cleanup: return []
+        case .equalizer, .leveler: return [.audioCapture]                  // sistem sesi dokunuşu (process tap)
+        case .monitorVolumeKeys: return [.accessibility]                   // medya tuşları ortak yakalayıcıdan
+        case .capture: return [.accessibility, .screenRecording]
+        case .files: return [.automation]                                  // Çöp Sepeti'ni boşaltırken Finder'a sorar
+        case .filesTabSwitcher: return [.accessibility]                    // ⌘" ortak yakalayıcıdan
+        case .finderDock: return [.accessibility]                          // kendi fare yakalayıcısı + Dock öğesi AX ile
+        case .fileSearch: return [.accessibility, .fullDiskAccess, .automation]
+        case .finderMouseNav, .dockDrag: return [.accessibility]
+        case .mouse: return [.accessibility]                               // kaydırma ve tuşlar için kendi yakalayıcısı
+        case .optionZoom: return [.accessibility]                          // Chrome'da kaydırma yakalayıcısı
+        case .keepAwake: return [.accessibility, .admin]                   // ⌘⇧< tuşu; kapak kapalı kipi bir kez parola
+        case .power: return [.admin]                                       // pmset kuralı bir kez parolayla kurulur
+        }
+    }
+
+    /// Şu anki alt ayarlarla gerçekten istenenler (özellik açıksa): ⌘⇧< kapalıysa uyanık tut Erişilebilirlik
+    /// istemez; önizlemesiz değiştirici Ekran Kaydı istemez.
+    var activePermissions: [FeaturePermission] {
+        switch self {
+        case .cmdTab, .optTab, .grouped:
+            let previews = Profile.allCases.contains { $0.enabled && $0.previews }
+            let base: [FeaturePermission] = self == .grouped ? [] : [.accessibility]
+            return previews ? base + [.screenRecording] : base
+        case .keepAwake:
+            return KeepAwakeSettings.key ? permissions : permissions.filter { $0 != .accessibility }
+        default:
+            return permissions
+        }
+    }
+
+    /// Ortak tuş yakalayıcıyı (Switcher'ınki) kullanır mı
+    var usesSharedTap: Bool {
+        switch self {
+        case .cmdTab, .optTab, .audioHotkey, .tile, .fileSearch, .filesTabSwitcher,
+             .monitorVolumeKeys, .finderMouseNav: return true
+        // Dört tuşun hepsi kapalıysa ortak yakalayıcı gerekmez (çekim menüden; Erişilebilirlik yine de gerekir:
+        // çekim sırasında Esc'yi her uygulamada dinleyen küresel tuş dinleyicileri, bkz. Capture.swift)
+        case .capture: return Self.captureIDs.contains { !ShortcutBindings.isOff($0) }
+        case .keepAwake: return KeepAwakeSettings.key
+        default: return false   // ⌥ + tekerlek yakalayıcı yoksa kendi ⌥ dinleyicisini kurar
+        }
+    }
+
+    /// Kurulumda satırda gösterilen kısayol
+    var shortcut: String? {
+        switch self {
+        case .cmdTab: return "⌘Tab"
+        case .optTab: return "⌥Tab"
+        case .tile: return Self.keys(.tile)
+        case .audioHotkey: return DeviceStore.shared.hotkeyChoice.symbol
+        case .capture:
+            // Ortak önek bir kez: "⌘⇧3 4 5 6"
+            let all = Self.captureIDs.compactMap(Self.keys)
+            guard let first = all.first else { return nil }
+            let prefix = all.dropFirst().reduce(String(first.dropLast())) { p, s in s.hasPrefix(p) && s.count == p.count + 1 ? p : "" }
+            return prefix.isEmpty ? all.joined(separator: " ") : ([first] + all.dropFirst().map { String($0.dropFirst(prefix.count)) }).joined(separator: " ")
+        case .filesTabSwitcher: return Self.keys(.filesTabs)
+        case .fileSearch: return Self.keys(.fileSearch)
+        case .optionZoom: return "⌥ + 🖱"
+        case .keepAwake: return Self.keys(.keepAwake)
+        default: return nil
+        }
+    }
+
+    /// Bilgi balonundaki uzun açıklama: ne yapar, nasıl kullanılır, hangi izni neden ister, sistemde neyi değiştirir
+    var about: String {
+        switch self {
+        case .tile, .capture, .fileSearch, .keepAwake, .filesTabSwitcher:
+            return aboutText + "\n\n" + L("Kısayolu Kısayollar sayfasında sağ tıklayıp değiştirebilir ya da kapatabilirsin.")
+        default: return aboutText
+        }
+    }
+
+    private var aboutText: String {
+        switch self {
+        case .cmdTab: return L("macOS'un ⌘Tab'ının yerine geçer: yalnız uygulamalar değil pencereler de kart kart gelir; Tab ile ilerle, ⌘'yi bırakınca seçilen öne gelir. Kart seçiliyken Q uygulamadan çıkar, W pencereyi kapatır, M küçültür, H gizler. Tuşu yakalamak ve pencereleri öne getirmek için Erişilebilirlik, önizlemeleri açarsan Ekran Kaydı ister. Missing çalışırken macOS'un kendi ⌘Tab'ı kapalıdır; özelliği kapatınca ya da Missing'den çıkınca geri gelir.")
+        case .optTab: return L("⌥Tab ile açılan ikinci değiştirici: pencereler büyük önizlemelerle görünür. ⌥ basılıyken Tab ile ilerle, ⌥'yi bırakınca seçilen pencere öne gelir. Tuş için Erişilebilirlik, önizlemeler için Ekran Kaydı ister.")
+        case .grouped: return L("⌘Tab panelini bölümlere ayırır: Tarayıcılar, Projeler, Uygulamalar, Klasörler; ⌘Tab kapalıysa ⌥Tab'a uygulanır. Açınca o değiştiricide önizlemeler de açılır, bu yüzden Ekran Kaydı ister.")
+        case .deepScan: return L("Diğer masaüstlerindeki ve tam ekrandaki pencereler de ⌘Tab'da görünür; macOS bunları kendiliğinden vermez. Missing onları arka planda Erişilebilirlik ile bulur. Ayarlarından yalnız tarayıcıları ya da bütün uygulamaları seçebilirsin.")
+        case .browserProfiles: return L("Chrome, Brave, Edge gibi tarayıcılarda her pencerenin hangi profile ait olduğu ⌘Tab kartında küçük bir rozetle görünür. Profil, pencerenin profil düğmesinden Erişilebilirlik ile okunur. Rozette yazacak adı Ayarlar'dan değiştirebilirsin.")
+        case .tile: return L("%@ bir panel açar: düzeni seçip pencereleri ekranın bölmelerine yerleştirirsin. Pencereleri taşımak ve boyutlandırmak için Erişilebilirlik ister. Missing çalışırken macOS'un ⌘< kısayolu (sonraki pencereye geç) kapalıdır; özelliği kapatınca geri gelir.", ShortcutBindings.currentSymbols(for: .tile))
+        case .snapBar: return L("Pencereyi başlığından tutup sürükleyince ekranın üst ortasında küçük bir çubuk belirir. Oraya götür, düzeni ve bölmeyi seç, bırakınca pencere oraya yerleşir. Pencereyi bulmak ve taşımak için Erişilebilirlik ister.")
+        case .audioHotkey: return L("%@ ile ses çıkışını değiştirirsin: her basışta sıradaki cihaza geçer ya da cihazları gösteren panel açılır, hangisi olacağını Ayarlar'dan seçersin. Tuşu her uygulamada yakalamak için Erişilebilirlik ister.", DeviceStore.shared.hotkeyChoice.symbol)
+        case .appAudio: return L("Bir uygulamaya ses cihazı atarsın; o uygulama öne gelince ses kendiliğinden o cihaza geçer. Atamayı Ayarlar'da ya da ⌘Tab açıkken panelde kart seçiliyken S tuşuyla yaparsın. İzin istemez.")
+        case .equalizer: return L("Sistemin bütün sesi için 10 bantlı ekolayzır; sürücü kurmaz, her çıkış cihazının kendi ayarı olur. Sesi işlemek için macOS ilk açılışta ses kaydı izni sorar; hiçbir şey kaydedilmez, ses işlenip hoparlöre geri verilir. macOS 14.2 ve sonrasında çalışır.")
+        case .leveler: return L("Kısık sesi açar, yüksek sesi kısar: videolar, müzik ve aramalar aynı yükseklikte duyulur. Ekolayzırla aynı ses yolunu kullanır; macOS ilk açılışta ses kaydı izni sorar, hiçbir şey kaydedilmez.")
+        case .monitorVolumeKeys: return L("Ses HDMI ya da DisplayPort ile monitörden çıkarken macOS ses tuşlarını kullanamaz; Missing klavyenin ses ve sessiz tuşlarıyla monitörün sesini değiştirir. Tuşları yakalamak için Erişilebilirlik ister. Ses başka bir cihazdan çıkarken tuşlara dokunmaz.")
+        case .capture: return L("%@ bütün ekranın, %@ seçtiğin alanın görüntüsünü alır; %@ kayıt menüsünü açar, %@ kaydırarak uzun ekran görüntüsü alır. Missing çalışırken bu tuşlar macOS'un kendi ekran görüntüsü kısayollarının yerine geçer; özelliği kapatınca ya da Missing'den çıkınca macOS'unkiler geri gelir. Tuşlar için Erişilebilirlik, ekranı çekmek için Ekran Kaydı ister.", ShortcutBindings.currentSymbols(for: .screen), ShortcutBindings.currentSymbols(for: .area),
+                                   ShortcutBindings.currentSymbols(for: .video), ShortcutBindings.currentSymbols(for: .scroll))
+        case .monitors: return L("Harici monitörlerin parlaklığını ve sesini menü çubuğundaki kaydırıcılarla değiştirirsin; Missing bunu monitöre kablodan (DDC) söyler. İzin istemez.")
+        case .files: return L("Missing'in kendi dosya penceresi: sekmeler, Quick Look, sürükle bırak, klasör boyutları. Menü çubuğundaki panelden açarsın; bir Dosyalar penceresi açıkken Missing Dock'ta da görünür. Ev klasörünü, iCloud Drive'ı ve harici diskleri gezer: Tam Disk Erişimi yoksa macOS Masaüstü, Belgeler, İndirilenler ve çıkarılabilir diskler için ayrı ayrı izin sorabilir. Çöp Sepeti'ni boşaltırken bir kez Finder'ı denetleme izni sorabilir.")
+        case .filesTabSwitcher: return L("Dosyalar öndeyken %@ ile sekmeler arasında ⌘Tab gibi gezersin: ⌘ basılıyken her basış sonraki sekmeyi, ⇧ ile önceki sekmeyi seçer; ⌘'yi bırakınca o sekmeye geçer. Tuşu macOS'un kendi kısayolundan önce yakalamak için Erişilebilirlik ister.", ShortcutBindings.currentSymbols(for: .filesTabs))
+        case .finderReplacement: return L("Başka uygulamalardaki “Finder'da göster” (indirmeler, düzenleyiciler, Spotlight…) Finder yerine Dosyalar'da açılır. Bunun için macOS'un varsayılan dosya görüntüleyicisini Missing yapar; kapatınca Finder'a geri döner. Klasöre çift tıklamak yine Finder'ı açar: macOS klasörlerin uygulamasını değiştirtmez. İzin istemez.")
+        case .finderDock: return L("Dock'taki Finder simgesine tıklayınca Finder yerine Dosyalar açılır. Tıklamayı yakalamak için kendi fare dinleyicisini kurar ve tıklanan Dock öğesini Erişilebilirlik ile okur. Finder'ın kendisi değişmez; özelliği kapatınca tıklama yine Finder'ı açar.")
+        case .broll: return L("Dosyalar'da seçtiğin görsel ve videolardan geçişli kısa bir video yapar; sağ tık menüsünden başlarsın. İzin istemez.")
+        case .fileSearch: return L("Finder ya da Dosyalar öndeyken %@ dosya adlarında arar; başka her yerde ⌘Space her zamanki gibi Spotlight'tır. İndeks ev klasörünü, Uygulamalar'ı, iCloud Drive'ı ve harici diskleri tarar, yalnız bu Mac'te tutulur; Tam Disk Erişimi yoksa macOS Masaüstü, Belgeler, İndirilenler ve çıkarılabilir diskler için ayrı ayrı izin sorabilir. Tuş ve Finder'ın arama kutusu için Erişilebilirlik ister; açık klasörü bulamazsa Finder'a sorar, macOS bunun için bir kez izin ister.", ShortcutBindings.currentSymbols(for: .fileSearch))
+        case .finderMouseNav: return L("Finder öndeyken farenin 4. ve 5. tuşu klasörlerde geri ve ileri gider. Tuşları yakalamak ve Finder'ın Geri ve İleri komutlarına basmak için Erişilebilirlik ister.")
+        case .dockDrag: return L("Bir dosyayı sürüklerken Dock'taki uygulamanın üstüne gelince uygulama beklemeden öne gelir, kapalıysa açılır; dosyayı doğrudan penceresine bırakırsın. İmlecin altındaki Dock öğesini Erişilebilirlik ile okur.")
+        case .mouse: return L("Fare için yumuşak kaydırma, imleç hızı, tuş atamaları ve uygulamaya göre ayarlar. İmleç ayarları izinsiz çalışır; kaydırma ve tuşlar için kendi olay yakalayıcısını kurar, bu yüzden Erişilebilirlik ister. İlk açılışta başka fare uygulamalarının ayarlarını içe alır; Missing'den çıkınca imleç ayarları sistemdekine döner.")
+        case .optionZoom: return L("⌥ basılıyken fare tekerleği, trackpad'de iki parmakla kıstırmak gibi yakınlaştırır: Chrome'da ve Dosyalar'da. Chrome için kaydırmayı yalnız ⌥ basılıyken yakalar, bunun için Erişilebilirlik ister. Dosyalar'da izin gerekmez.")
+        case .keepAwake: return L("Ekran kapanmasın, Mac uyumasın: menü çubuğundan ya da %@ ile açıp kapatırsın. Yalnız bu tuş Erişilebilirlik ister; tuşu Uyanık tut ayarlarından kapatırsan istemez. Kapak kapalıyken uyanık tutmak için bir kez yönetici parolası sorulur ve /etc/sudoers.d'ye yalnız “pmset disablesleep” komutuna izin veren bir kural yazılır.", ShortcutBindings.currentSymbols(for: .keepAwake))
+        case .power: return L("Fişten çekince pil tasarrufu, şarja takınca tam performans: kendiliğinden geçiş açıkken (varsayılan) şarj takılıp çıkarılınca dahili ekranın ön ayarını ve yenileme hızını değiştirir. Güç modları (pilde düşük, şarjda yüksek güç) yalnız Ayarlar'daki “Ayarla…” ile kurulur: bir kez yönetici parolası sorulur ve /etc/sudoers.d'ye yalnız “pmset powermode” komutuna izin veren bir kural yazılır. Özelliği kapatmak kurulan güç modlarını ve kuralı geri almaz. Yalnız bunu destekleyen Mac'lerde görünür.")
+        case .cleanup: return L("Önbellekleri temizler, uygulamaları artıklarıyla kaldırır, diski ve belleği gösterir; işi Missing'in içindeki Mole yapar. Temizle, Uygulama kaldır, Proje artıkları ve Disk analizi sildiklerini Çöp Sepeti'ne taşır; İyileştir adımları ise önbellek ve günlük gibi dosyaları kalıcı olarak siler. Yönetici parolası istemez, yönetici gerektiren adımlar atlanır; macOS 13 ve 14'te uygulama kaldırma, artıkları Finder ile taşıdığı için bir kez Finder'ı denetleme izni sorabilir.")
+        }
+    }
+
+    static let captureIDs: [ShortcutID] = [.screen, .area, .video, .scroll]
+
+    /// Kısayolun tuşları; kapatılmışsa nil
+    private static func keys(_ id: ShortcutID) -> String? { ShortcutBindings.isOff(id) ? nil : ShortcutBindings.symbols(for: id) }
+
+    /// Satırın ipucunda: istediği izinler ("Erişilebilirlik · Ekran Kaydı")
+    var permissionSummary: String { permissions.map(\.title).joined(separator: " · ") }
+
+    /// Askıdaki bağlı özellikler (kurulum ana özelliği seçince geri gelecekleri gösterir)
+    static var suspendedIDs: Set<FeatureID> { Set(suspended.compactMap(FeatureID.init(rawValue:))) }
+
+    /// Her bayrağı açıkça yaz (anahtarı olmayan varsayılan sonradan kendiliğinden hiçbir şeyi açmasın).
+    /// Değer değişmez; Mouse yalnız kapalıysa yazılır (açarken içe aktarma ve izin sorusu çalışır).
+    static func writeAllExplicitly() {
+        for f in FeatureID.allCases {
+            switch f {
+            case .grouped:
+                // Değer profil başına; yalnız eksik anahtar varsayılanıyla (kapalı) yazılır
+                for p in Profile.allCases where UserDefaults.standard.object(forKey: "\(p.rawValue).grouped") == nil { p.grouped = false }
+            case .deepScan: DeepScanScope.current = DeepScanScope.current
+            case .mouse: if !f.rawOn { f.writeRaw(false) }
+            default: f.writeRaw(f.rawOn)
+            }
+        }
+    }
+
+    /// Yeni kurulum: kurulum bitmeden hiçbir şey açık sayılmasın
+    static func writeAllOff() {
+        for f in FeatureID.allCases {
+            if f == .mouse { if f.rawOn { f.writeRaw(false) }; continue }   // varsayılanı zaten kapalı
+            f.writeRaw(false)
+        }
+        suspended = []
+    }
+}
+
+/// Kısayolu anan kısa yazılar: kısayol kapalıysa tuşsuz yazı (boş tuş ya da " ile …" hiç görünmez)
+enum ShortcutText {
+    /// İpucu olarak yalnız tuş: kapalıysa ya da tuşları başka bir kısayolda olduğu için çalışmıyorsa ipucu yok
+    static func tip(_ id: ShortcutID) -> String? {
+        guard ShortcutBindings.conflict(for: id) == nil else { return nil }
+        let s = ShortcutBindings.symbols(for: id)
+        return s.isEmpty ? nil : s
+    }
+
+    /// Tuşları başka bir kısayolda: "Kullanımda: …" (yoksa nil)
+    static func conflictNote(_ id: ShortcutID) -> String? {
+        ShortcutBindings.conflict(for: id).map { L("Kullanımda: %@", $0.title) }
+    }
+
+    static var tile: String {
+        tip(.tile).map { L("%@ ile pencereleri bölmelere yerleştir", $0) } ?? L("Pencereleri bölmelere yerleştir")
+    }
+
+    static var filesTabs: String {
+        tip(.filesTabs).map { L("%@ ile sekmeler arasında, ⌘Tab gibi", $0) } ?? L("Sekmeler arasında, ⌘Tab gibi")
+    }
+
+    static var fileSearch: String {
+        tip(.fileSearch).map { L("Finder öndeyken %@ · Spotlight gibi, sadece dosya adları", $0) } ?? L("Spotlight gibi, sadece dosya adları")
+    }
+
+    /// Açık ekran çekimi tuşları ("⌘⇧3 · ⌘⇧4"); hepsi kapalıysa boş
+    static var capture: String { FeatureID.captureIDs.compactMap(tip).joined(separator: " · ") }
+}
+
+extension FeatureEnv {
+    /// Bir özellik çalışan parçalara uygulandıktan sonra (uygulama izinleri / yakalayıcıları buna göre ayarlar)
+    static var onApplied: (() -> Void)?
+    /// Ayarlar modeli (Mouse penceresi gibi Ayarlar dışındaki aç / kapa düğmeleri aynı yoldan geçsin)
+    static weak var settingsModel: SettingsModel?
+}
+
+/// Açık özelliklerin ihtiyaçları (tek doğru kaynak)
+enum PermissionNeeds {
+    /// Açık ve şu an bu izni isteyen özellikler
+    static func features(needing p: FeaturePermission) -> [FeatureID] {
+        FeatureID.allCases.filter { $0.isOn && $0.activePermissions.contains(p) }
+    }
+
+    /// Açık bir özellik Erişilebilirlik istiyor mu (yakalayıcı, bekleme, İzinler satırı buna bağlı)
+    static var accessibility: Bool { !features(needing: .accessibility).isEmpty }
+    static var screenRecording: Bool { !features(needing: .screenRecording).isEmpty }
+    static var fullDiskAccess: Bool { !features(needing: .fullDiskAccess).isEmpty }
+
+    /// Erişilebilirliği sorabilecek açık özellik var mı (açılış, Ayarlar kapanışı, paneldeki uyarı).
+    /// Güncellemeden önce zaten açık olup eski sürümün hiç sormadığı özellikler (PermissionLegacy.quiet)
+    /// sormaz; izin varsa çalışırlar. Kullanıcı onları elle kapatıp açınca soran olurlar.
+    static var accessibilityPrompt: Bool {
+        let quiet = PermissionLegacy.quiet
+        return features(needing: .accessibility).contains { !quiet.contains($0) }
+    }
+
+    /// Açılışta sorulan Ekran Kaydı: yalnız pencere önizlemeleri (ekran çekimi kullanırken sorar; 4.9'daki gibi)
+    static var screenRecordingAtLaunch: Bool { Profile.allCases.contains { $0.enabled && $0.previews } }
+
+    /// Ortak tuş yakalayıcıya ihtiyaç var mı
+    static var sharedTap: Bool { FeatureID.allCases.contains { $0.isOn && $0.usesSharedTap } }
+
+    /// Önceden verilebilen izinler, açık özelliklere göre (İzinler sayfası)
+    static var grantable: [FeaturePermission] {
+        FeaturePermission.allCases.filter { $0.grantable && !features(needing: $0).isEmpty }
+    }
+}
+
+/// 4.10 öncesinden gelen kurulumlar: güncelleme yüzünden kimseye yeni izin sorulmasın.
+/// 4.9'da açılışta / Ayarlar kapanışında Erişilebilirlik sorusu yalnız belli özelliklere bakıyordu; Mouse, uyanık tut
+/// tuşu, Dosyalar sekme değiştiricisi hiç sayılmıyor, ses tuşları ve ⌥ + tekerlek yalnız anahtarları elle
+/// yazılmışsa sayılıyordu. Bir kez: bu durumdaki özellikler "sessiz" listesine yazılır. Sessiz özellik açık kalır,
+/// izin varsa çalışır ama sormaz; kullanıcı onu Özellikler'den (ya da kurulumdan) kapatıp açınca listeden çıkar.
+enum PermissionLegacy {
+    static let quietKey = "permissions.quiet"
+    static let migratedKey = "permissions.migrated410"
+
+    /// Eski sürümün saymadığı, Erişilebilirlik isteyen özellikler
+    static let neverCounted: [FeatureID] = [.mouse, .keepAwake, .filesTabSwitcher]
+    /// Yalnız anahtarı elle yazılmışsa sayılanlar
+    static let countedIfExplicit: [(FeatureID, String)] = [(.monitorVolumeKeys, VolumeKeySettings.key),
+                                                          (.optionZoom, OptionZoomSettings.key)]
+
+    static var quiet: Set<FeatureID> {
+        get { Set((FeatureEnv.defaults.stringArray(forKey: quietKey) ?? []).compactMap(FeatureID.init(rawValue:))) }
+        set {
+            if newValue.isEmpty { FeatureEnv.defaults.removeObject(forKey: quietKey) }
+            else { FeatureEnv.defaults.set(newValue.map(\.rawValue).sorted(), forKey: quietKey) }
+        }
+    }
+
+    /// Eski kurulumda sessiz sayılacaklar (bayrakların o anki haline göre)
+    static func quietSet(defaults d: UserDefaults) -> Set<FeatureID> {
+        var out = Set(neverCounted)
+        for (f, key) in countedIfExplicit where d.object(forKey: key) as? Bool != true { out.insert(f) }
+        return out
+    }
+
+    /// Açılışta bir kez. Yalnız gerçekten yeni kurulumda (Onboarding.prepare'in kararı: onboarding.done yoktu ve
+    /// alanda Missing'e ait hiçbir anahtar yoktu) bütün özellikler kapalı yazılır, kullanıcı kurulumda tek tek seçer.
+    /// Başka her durumda (şüphede de) eski kurulum: durum korunur, yalnız sessiz listesi yazılır.
+    /// Ayar dosyasından alınca migratedKey yazılır: alınan özellikler hiç kapatılmaz.
+    static func run(fresh: Bool = Onboarding.freshInstall, defaults d: UserDefaults = FeatureEnv.defaults) {
+        guard d.object(forKey: migratedKey) == nil else { return }
+        if fresh {
+            FeatureID.writeAllOff()
+            quiet = []
+        } else {
+            quiet = quietSet(defaults: d)
+        }
+        d.set(true, forKey: migratedKey)
+    }
+
+    /// Kullanıcı özelliği kendisi açtı / kapattı: artık sessiz değil
+    static func forget(_ f: FeatureID) {
+        var q = quiet
+        guard q.remove(f) != nil else { return }
+        quiet = q
+    }
+}
+
+extension Brand {
+    /// İzin uyarısı (sarı ünlem)
+    static let warning = Color(nsColor: .systemYellow)
 }
 
 // MARK: - Sayfaların görünürlüğü
@@ -583,16 +950,39 @@ struct FeatureRow: View {
                     }
                 }
                 .foregroundStyle(.white.opacity(on ? (hover ? 1 : 0.9) : 0.55))
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .onHover { hover = $0 }
+            .help(feature.help)
+            .layoutPriority(1)
+            InfoTip(text: feature.about, tip: feature.help)
+            Spacer(minLength: 4)
+            PermissionMark(feature: feature)
             BrandToggle(isOn: Binding(get: { feature.isOn }, set: { feature.set($0, model: model) }))
         }
         .padding(.leading, nested ? 18 : 0)
         .padding(.vertical, 4)
-        .help(feature.help)
+    }
+}
+
+/// Erişilebilirlik isteyen özelliğin satırında sarı ünlem; ipucu istediği bütün izinleri sayar
+struct PermissionMark: View {
+    let feature: FeatureID
+
+    var size: CGFloat = 10.5
+
+    var body: some View {
+        ZStack {
+            if feature.permissions.contains(.accessibility) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(Brand.warning)
+                    .help(L("İstediği izinler: %@", feature.permissionSummary))
+                    .accessibilityLabel(L("İstediği izinler: %@", feature.permissionSummary))
+            }
+        }
+        .frame(width: size + 4)   // ünlemsiz satırlarda da anahtarlar hizalı
     }
 }
 

@@ -87,7 +87,7 @@ final class MouseEngine: @unchecked Sendable {
             perfLog.notice("mouse: started, \(MouseDevices.shared.devices.count, privacy: .public) pointing devices")
         }
         guard !isRunning else { return }
-        guard AXIsProcessTrusted() else {
+        guard PermissionAccess.axTrusted() else {
             perfLog.notice("mouse: no accessibility permission, event tap not started (pointer settings still apply)")
             return
         }

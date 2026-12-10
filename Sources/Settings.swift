@@ -6,12 +6,15 @@ import ApplicationServices
 // MARK: - Ayar taşıma (GlassTab + AudioHop → Missing)
 
 enum Migration {
+    /// Ayarları taşınan eski uygulamaların alanları (Onboarding.prepare da bakar)
+    static let sourceDomains = ["com.firewallstudio.glasstab", "com.audiohop.app"]
+
     /// Eski iki uygulamanın ayarlarını bir kereye mahsus bu uygulamaya kopyalar.
     /// Uygulama sandbox'sız olduğu için diğer uygulamaların tercih dosyaları okunabilir.
     static func run() {
         let d = UserDefaults.standard
         guard !d.bool(forKey: "migratedFromGlassTabAudioHop") else { return }
-        for domain in ["com.firewallstudio.glasstab", "com.audiohop.app"] {
+        for domain in sourceDomains {
             guard let old = d.persistentDomain(forName: domain) else { continue }
             for (key, value) in old where !key.hasPrefix("NS") && !key.hasPrefix("Apple") && d.object(forKey: key) == nil {
                 d.set(value, forKey: key)
@@ -82,8 +85,8 @@ final class SettingsModel: ObservableObject {
 
     func refresh() { objectWillChange.send() }
 
-    var axTrusted: Bool { AXIsProcessTrusted() }
-    var screenTrusted: Bool { CGPreflightScreenCaptureAccess() }
+    var axTrusted: Bool { PermissionAccess.axTrusted() }
+    var screenTrusted: Bool { PermissionAccess.screenTrusted() }
     var anyPreviews: Bool { Profile.allCases.contains { $0.enabled && $0.previews } }
 
     func profileBinding(_ p: Profile, _ key: String) -> Binding<Bool> {
@@ -162,13 +165,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         Monitors.shared.inputs.settingsWindow(open: false)   // monitör girişlerinin yenilenmesi durur
         guard Onboarding.done, !skipPermissionPrompt else { return }
-        if Onboarding.needsAccessibility, !AXIsProcessTrusted() {
-            let opts = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(opts)
-        }
-        if Onboarding.needsScreenRecording, !CGPreflightScreenCaptureAccess() {
-            _ = CGRequestScreenCaptureAccess()
-        }
+        PermissionAccess.askForOpenFeatures()   // hiçbir açık özellik istemiyorsa izin durumu okunmaz bile
     }
 }
 
@@ -176,7 +173,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
 enum SettingsPage: CaseIterable {
     case features, general, menubar, switcher, audio, screen, files, finder, mouse, awake, power, cleanup,
-         shortcuts, permissions, request, versions, about
+         shortcuts, permissions, request, versions, about, transfer
 
     /// Kenar çubuğu: aralarında küçük boşluk olan bloklar, yukarıdan aşağı
     static let sidebarBlocks: [[SettingsPage]] = [
@@ -184,7 +181,7 @@ enum SettingsPage: CaseIterable {
         [.general, .menubar],
         [.switcher, .audio, .screen, .files, .finder, .mouse, .awake, .power, .cleanup],
         [.shortcuts, .permissions],
-        [.request, .versions, .about],
+        [.request, .versions, .about, .transfer],
     ]
 
     var title: String {
@@ -205,6 +202,7 @@ enum SettingsPage: CaseIterable {
         case .shortcuts: return L("Kısayollar")
         case .versions: return L("Sürümler")
         case .about: return L("Hakkında")
+        case .transfer: return L("Ayarları Taşı")
         case .request: return L("Özellik iste")
         }
     }
@@ -227,6 +225,7 @@ enum SettingsPage: CaseIterable {
         case .shortcuts: return "keyboard"
         case .versions: return "clock.arrow.circlepath"
         case .about: return "leaf.fill"
+        case .transfer: return "shippingbox.fill"
         case .request: return "lightbulb.fill"
         }
     }
@@ -328,9 +327,10 @@ struct SettingsView: View {
         case .cleanup: CleanupTab(controller: CleanupController.shared)
         case .mouse: MouseSettingsPage(model: MouseModel.shared, devices: MouseDevices.shared)
         case .permissions: permissionsTab
-        case .shortcuts: ShortcutsPage()
+        case .shortcuts: ShortcutsPage(model: model)
         case .versions: versionsTab
         case .about: AboutPage()
+        case .transfer: SettingsTransferPage()
         }
     }
 
@@ -712,7 +712,7 @@ struct SettingsView: View {
                     Picker("", selection: model.bind({ p.list ? 1 : (p.grouped ? 2 : 0) }, { v in
                         p.list = v == 1
                         p.grouped = v == 2
-                        if v == 2 { p.previews = true }   // gruplu görünüm önizlemelerle tasarlandı
+                        if v == 2 { p.previews = true; model.onPreviewsChanged() }   // gruplu görünüm önizlemelerle tasarlandı
                     })) {
                         Text(L("Izgara")).tag(0)
                         Text(L("Liste")).tag(1)
@@ -794,7 +794,7 @@ struct SettingsView: View {
         }
         if FeatureID.finderReplacement.isOn {
         Card(title: L("Finder yerine Dosyalar"), icon: "arrow.left.arrow.right.square",
-             subtitle: L("Finder'da göster ve masaüstündeki klasörler Dosyalar'da açılır"), startOpen: true) {
+             subtitle: FeatureID.finderReplacement.help, startOpen: true) {
             note(L("Path Finder ve ForkLift gibi: Dosyalar macOS'un varsayılan dosya görüntüleyicisi olur. Başka uygulamalardaki \"Finder'da göster\" (indirmeler, Spotlight ⌘Enter, VS Code, Xcode, Mail ekleri) ve masaüstünde çift tıkladığın klasörler Dosyalar'da açılır. Dock'taki klasör yığınları ve Terminal'deki open komutu Finder'da kalır: macOS klasörlerin varsayılan uygulamasını değiştirmeye izin vermez. Açık uygulamalar değişikliği yeniden açılınca görür."))
         }
         }
@@ -812,7 +812,7 @@ struct SettingsView: View {
         }
         if FeatureID.filesTabSwitcher.isOn {
         Card(title: L("Sekme değiştirici"), icon: "rectangle.stack.fill",
-             subtitle: L("⌘\" ile sekmeler arasında, ⌘Tab gibi"), startOpen: true) {
+             subtitle: ShortcutText.conflictNote(.filesTabs) ?? ShortcutText.filesTabs, startOpen: true) {
             Row(L("Görünüm"), FilesSettings.tabSwitcherList ? L("Alt alta satırlar, ses listesi gibi") : L("Kartlar yan yana")) {
                 Picker("", selection: model.bind({ FilesSettings.tabSwitcherList ? 1 : 0 }, { FilesSettings.tabSwitcherList = $0 == 1 })) {
                     Text(L("Izgara")).tag(0)
@@ -843,7 +843,7 @@ struct SettingsView: View {
     @ViewBuilder private var finderTab: some View {
         if FeatureID.fileSearch.isOn {
             Card(title: L("Dosya ara"), icon: "magnifyingglass",
-                 subtitle: L("Finder öndeyken ⌘Space · Spotlight gibi, sadece dosya adları"),
+                 subtitle: ShortcutText.conflictNote(.fileSearch) ?? ShortcutText.fileSearch,
                  info: L("Başka bir uygulama öndeyken ⌘Space her zamanki gibi Spotlight'ı açar.") + "\n"
                      + L("Finder'ın sağ üstteki arama kutusuna yazınca da kutunun altında aynı anında sonuçlar çıkar.")) {
                 Row(L("Dosya indeksi"), L("Dosya adları sadece bu Mac'te tutulur; içerikler okunmaz. Tüm diskleri görmek için Tam Disk Erişimi ver.")) {
@@ -1073,8 +1073,8 @@ struct SettingsView: View {
             }
             ToggleRow(L("Ekran kapanabilsin, sadece Mac uyumasın"), L("İndirme ya da uzun süren işler için: ekran kararır ama Mac çalışmaya devam eder."),
                       isOn: model.bind({ KeepAwakeSettings.allowDisplaySleep }, { KeepAwakeSettings.allowDisplaySleep = $0; changed() }))
-            ToggleRow(L("⌘⇧< ile aç / kapat"), nil,
-                      isOn: model.bind({ KeepAwakeSettings.key }, { KeepAwakeSettings.key = $0 }))
+            ToggleRow(L("%@ ile aç / kapat", ShortcutBindings.currentSymbols(for: .keepAwake)), ShortcutText.conflictNote(.keepAwake),
+                      isOn: model.bind({ KeepAwakeSettings.key }, { KeepAwakeSettings.key = $0; ShortcutBindings.changed() }))
             ToggleRow(L("Çentikte göster"), L("Uyanık tutulurken çentiğin altında küçük bir fincan ve kalan süre görünür."),
                       isOn: model.bind({ KeepAwakeSettings.notch }, { KeepAwakeSettings.notch = $0; changed() }))
             Divider().opacity(0.4)
@@ -1213,7 +1213,7 @@ struct SettingsView: View {
     /// Ekranı böl (Pencereler sayfasında); bölme çubuğu Özellikler'den açılıp kapanır
     @ViewBuilder private var tileCard: some View {
         Card(title: L("Ekranı böl"), icon: "rectangle.split.3x1",
-             subtitle: L("⌘< ile pencereleri bölmelere yerleştir")) {
+             subtitle: ShortcutText.conflictNote(.tile) ?? ShortcutText.tile) {
             Group {
                 Row(L("Düzen seçince"), TileSettings.autoFill
                     ? L("Bölmeler bulunduğun ekrandaki en son kullanılan pencerelerle kendiliğinden dolar")
@@ -1248,15 +1248,15 @@ struct SettingsView: View {
     @ViewBuilder private var screenTab: some View {
         if FeatureID.capture.isOn {
         Card(title: L("Ekran görüntüsü ve kayıt"), icon: "camera.viewfinder",
-             subtitle: L("⌘⇧3 · ⌘⇧4 · ⌘⇧5 · ⌘⇧6")) {
+             subtitle: ShortcutText.capture.isEmpty ? nil : ShortcutText.capture) {
             Group {
-                captureRow(.screen, key: "⌘⇧3", title: L("Bu monitörün görüntüsü"), detail: L("Sadece farenin olduğu monitör"),
+                captureRow(.screen, id: .screen, title: L("Bu monitörün görüntüsü"), detail: L("Sadece farenin olduğu monitör"),
                            isOn: model.bind({ CaptureSettings.screenKey }, { v in CaptureSettings.screenKey = v; model.onShortcutsChanged() }))
-                captureRow(.area, key: "⌘⇧4", title: L("Ekran alıntısı"), detail: L("Alan seç; Space ile pencere seçimi"),
+                captureRow(.area, id: .area, title: L("Ekran alıntısı"), detail: L("Alan seç; Space ile pencere seçimi"),
                            isOn: model.bind({ CaptureSettings.areaKey }, { v in CaptureSettings.areaKey = v; model.onShortcutsChanged() }))
-                captureRow(.scroll, key: "⌘⇧6", title: L("Kaydırmalı görüntü"), detail: L("Alanı seç, sayfa kendiliğinden kayar · Esc bitirir"),
+                captureRow(.scroll, id: .scroll, title: L("Kaydırmalı görüntü"), detail: L("Alanı seç, sayfa kendiliğinden kayar · Esc bitirir"),
                            isOn: model.bind({ CaptureSettings.scrollKey }, { v in CaptureSettings.scrollKey = v; model.onShortcutsChanged() }))
-                captureRow(.video, key: "⌘⇧5", title: L("Ekran kaydı (MP4 · H.264)"), detail: L("Çekim paleti; kayıt sırasında ⌘⇧5 durdurur"),
+                captureRow(.video, id: .video, title: L("Ekran kaydı (MP4 · H.264)"), detail: L("Çekim paleti; kayıt sırasında %@ durdurur", ShortcutBindings.currentSymbols(for: .video)),
                            isOn: model.bind({ CaptureSettings.videoKey }, { v in CaptureSettings.videoKey = v; model.onShortcutsChanged() }))
                 folderRow(.window, title: L("Pencere görüntüleri"), detail: L("⌘⇧5 › Sadece pencere"))
                 folderRow(.windowVideo, title: L("Pencere kayıtları"), detail: L("⌘⇧5 › Pencereyi kaydet"))
@@ -1324,15 +1324,28 @@ struct SettingsView: View {
         if FeatureID.monitors.isOn { monitorsCard }
     }
 
-    private func captureRow(_ kind: CaptureKind, key: String, title: String, detail: String, isOn: Binding<Bool>) -> some View {
+    /// Tuş başka bir kısayoldaysa (o zaman çalışmaz) başlığın yanında "Kullanımda: …", ipucu da o olur
+    private func captureRow(_ kind: CaptureKind, id: ShortcutID, title: String, detail: String, isOn: Binding<Bool>) -> some View {
         let folder = CaptureSettings.folder(kind)
+        let key = ShortcutBindings.currentSymbols(for: id)
+        let blocked = ShortcutText.conflictNote(id)
         return HStack(spacing: 10) {
             Text(key)
                 .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                .frame(width: 46, height: 22)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 5)
+                .frame(minWidth: 46, minHeight: 22)
+                .opacity(isOn.wrappedValue ? 1 : 0.45)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.12)))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .medium)).help(detail)
+                HStack(spacing: 6) {
+                    Text(title).font(.system(size: 13, weight: .medium))
+                    if let blocked {
+                        Text(blocked).font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
+                    }
+                }
+                .help(blocked ?? detail)
                 Button {
                     NSWorkspace.shared.open(folder)
                 } label: {
@@ -1405,31 +1418,18 @@ struct SettingsView: View {
     // MARK: İzinler
 
     @ViewBuilder private var permissionsTab: some View {
-        let ax = model.axTrusted
-        let sc = model.screenTrusted
-        let needAX = Onboarding.needsAccessibility
-        let needSC = Onboarding.needsScreenRecording
+        // Yalnız açık özelliklerin istediği izinler; izin durumu yalnız listelenen satır için okunur
+        let needed = PermissionNeeds.grantable
         Card(title: L("Gerekli izinler"), icon: "lock.shield",
-             subtitle: needAX || needSC ? L("Sadece açık özelliklerin istediği izinler") : L("Açık özelliklerin hiçbiri izin istemiyor"),
+             subtitle: needed.isEmpty ? L("Açık özelliklerin hiçbiri izin istemiyor") : L("Sadece açık özelliklerin istediği izinler"),
              startOpen: true) {
-            if needAX {
-                PermissionRow(title: L("Erişilebilirlik"),
-                              detail: L("Kısayollar ve pencerelere geçmek, kapatmak, yerleştirmek için."),
-                              granted: ax) { SettingsModel.open("Privacy_Accessibility") }
+            ForEach(needed, id: \.self) { p in
+                if p != needed.first { Divider().opacity(0.4) }
+                PermissionRow(title: p.title,
+                              detail: PermissionNeeds.features(needing: p).map(\.title).joined(separator: " · "),
+                              granted: PermissionAccess.granted(p)) { if let pane = p.pane { SettingsModel.open(pane) } }
             }
-            if needAX && needSC { Divider().opacity(0.4) }
-            if needSC {
-                PermissionRow(title: L("Ekran Kaydı"),
-                              detail: L("Pencere önizlemeleri, ekran görüntüsü ve ekran kaydı için. İzni verdikten sonra uygulamayı bir kez kapatıp aç."),
-                              granted: sc) { SettingsModel.open("Privacy_ScreenCapture") }
-            }
-            if FeatureID.fileSearch.isOn {
-                Divider().opacity(0.4)
-                PermissionRow(title: L("Tam Disk Erişimi"),
-                              detail: L("İsteğe bağlı · tüm diskte arama"),
-                              granted: OnboardingModel.hasFullDiskAccess) { SettingsModel.open("Privacy_AllFiles") }
-            }
-            if !needAX && !needSC && !FeatureID.fileSearch.isOn {
+            if needed.isEmpty {
                 Text(L("Bir özelliği açarsan gerektirdiği izin burada görünür."))
                     .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.6))
             }
@@ -1955,15 +1955,41 @@ struct Card<Content: View>: View {
     }
 }
 
-/// Açıklama yerine küçük bir bilgi simgesi: üstüne gelince metin ipucu olarak çıkar
+/// Açıklama yerine küçük bir bilgi simgesi: tıklayınca (ya da klavyeyle seçip boşlukla) uzun metin balonda
+/// açılır; üstüne gelince kısa ipucu (verilmezse metnin kendisi)
 struct InfoTip: View {
+    let text: String
+    var tip: String? = nil
+    @State private var shown = false
+    @State private var hover = false
+
+    var body: some View {
+        Button { shown.toggle() } label: {
+            Image(systemName: "info.circle")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white.opacity(shown || hover ? 0.75 : 0.45))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(tip ?? text)
+        .accessibilityLabel(L("Ayrıntılar"))
+        .popover(isPresented: $shown, arrowEdge: .trailing) { InfoPopoverText(text: text) }
+    }
+}
+
+/// Bilgi balonunun içeriği (denemelerde ayrıca çizilir)
+struct InfoPopoverText: View {
     let text: String
 
     var body: some View {
-        Image(systemName: "info.circle")
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(.white.opacity(0.45))
-            .help(text)
+        Text(text)
+            .font(.system(size: 12))
+            .lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: 300, alignment: .leading)
+            .padding(14)
+            .textSelection(.enabled)
     }
 }
 

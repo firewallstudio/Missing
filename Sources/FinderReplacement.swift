@@ -13,7 +13,8 @@ import AppKit
     private static let finderID = "com.apple.finder"
     private static let fileViewerKey = "NSFileViewer" as CFString
 
-    /// Ayardaki tercih (varsayılan: kapalı; masaüstündeki klasörleri de Dosyalar açar)
+    /// Ayardaki tercih (varsayılan: kapalı). Yalnız "Finder'da göster" Dosyalar'a gelir; klasörlere çift tıklamak
+    /// Finder'da kalır (public.folder Finder'a kilitli, yukarıya bakın)
     static var enabled: Bool {
         get { UserDefaults.standard.object(forKey: "files.replaceFinder") as? Bool ?? false }
         set {
@@ -44,10 +45,15 @@ import AppKit
     /// Şu an sistem Dosyalar'ı mı kullanıyor
     static var isActive: Bool {
         guard let id = Bundle.main.bundleIdentifier else { return false }
-        let viewer = CFPreferencesCopyValue(fileViewerKey, kCFPreferencesAnyApplication,
-                                            kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? String
-        return viewer == id
+        return fileViewer() == id
     }
+
+    /// Sistemin dosya görüntüleyicisi (NSFileViewer; yoksa nil: Finder)
+    static var fileViewer: () -> String? = {
+        CFPreferencesCopyValue(fileViewerKey, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? String
+    }
+    /// Dosya görüntüleyicide seçili göster (Apple Event değil; izin sorulmaz)
+    static var selectInViewer: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
 
     // MARK: Gelen istekler
 
@@ -59,18 +65,26 @@ import AppKit
                                                      andEventID: AEEventID(kAEMakeObjectsVisible))
     }
 
-    /// Klasör ya da dosya: Dosyalar'da aç (dosyaysa klasöründe seçili); Dosyalar kapalıysa Finder'a bırak
+    /// Klasör ya da dosya: Dosyalar'da aç (dosyaysa klasöründe seçili); Dosyalar kapalıysa Finder'a bırak.
+    /// Dosyalar kapalıyken Finder'a Apple Event gönderilmez (Otomasyon izni sorulabilirdi): yalnız NSWorkspace ile açılır.
     static func show(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
-        guard FilesSettings.enabled else { openInFinder(urls); return }
+        guard FilesSettings.enabled else { openInFinder(urls, appleEvents: false); return }
         for u in urls { FilesManager.shared.reveal(u) }
     }
 
     // MARK: Gerçekten Finder'da göster
 
     /// Dosyalar'ın kendi "Finder'da göster" düğmeleri: sistem Dosyalar'a yönlenmiş olsa da Finder açılır
-    static func openInFinder(_ urls: [URL]) {
-        guard let finder = NSWorkspace.shared.urlForApplication(withBundleIdentifier: finderID) else { return }
+    /// appleEvents false: Apple Event yok (izin sorusu olmaz); görüntüleyici Finder ise dosya seçili gösterilir
+    static var sendEvent: (NSAppleEventDescriptor) throws -> Void = { _ = try $0.sendEvent(options: [.noReply], timeout: 3) }
+    static var openWithFinder: ([URL], URL, NSWorkspace.OpenConfiguration) -> Void = { urls, app, cfg in
+        NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: cfg)
+    }
+    static var finderURL: () -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder") }
+
+    static func openInFinder(_ urls: [URL], appleEvents: Bool = true) {
+        guard let finder = finderURL() else { return }
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.activates = true
         let folders = urls.filter { u in
@@ -80,13 +94,21 @@ import AppKit
         }
         let files = urls.filter { u in !folders.contains(u) }
         if !folders.isEmpty {
-            NSWorkspace.shared.open(folders, withApplicationAt: finder, configuration: cfg)
+            openWithFinder(folders, finder, cfg)
         }
         guard !files.isEmpty else { return }
+        // Dosyalar kapalıyken: sistemin görüntüleyicisi Finder'sa NSWorkspace ile seçili göster. Görüntüleyici hâlâ
+        // Missing ise (ayar geri alınmadan gelen istek) bu çağrı Missing'e geri döner: klasörü Finder'da aç.
+        if !appleEvents {
+            let viewer = fileViewer()
+            if viewer == nil || viewer == finderID { selectInViewer(files) } else {
+                openWithFinder(Array(Set(files.map { $0.deletingLastPathComponent() })), finder, cfg)
+            }
+            return
+        }
         // Dosyayı seçili göstermek için Finder'a doğrudan "göster" de; olmazsa klasörünü aç
         if !revealInFinder(files) {
-            NSWorkspace.shared.open(Array(Set(files.map { $0.deletingLastPathComponent() })),
-                                    withApplicationAt: finder, configuration: cfg)
+            openWithFinder(Array(Set(files.map { $0.deletingLastPathComponent() })), finder, cfg)
         }
     }
 
@@ -101,7 +123,7 @@ import AppKit
                                         transactionID: AETransactionID(kAnyTransactionID))
         ev.setParam(list, forKeyword: keyDirectObject)
         do {
-            _ = try ev.sendEvent(options: [.noReply], timeout: 3)
+            try sendEvent(ev)
             NSRunningApplication.runningApplications(withBundleIdentifier: finderID).first?.activate()
             return true
         } catch {

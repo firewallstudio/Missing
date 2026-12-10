@@ -230,6 +230,8 @@ struct MonitorEnvironment {
     /// Geçici kapatmanın onayı: verilen ekranların her birinde küçük panel (nil: kapat)
     var showParkConfirm: ([CGDirectDisplayID], Monitors) -> Void = { _, _ in }
     var hideParkConfirm: () -> Void = {}
+    /// Kapalı sayılan ekran varken çökme bekçisi çalışsın (true) / gerekmiyor (false)
+    var crashGuard: (Bool) -> Void = { _ in }
 
     static var system: MonitorEnvironment {
         MonitorEnvironment(
@@ -255,7 +257,8 @@ struct MonitorEnvironment {
                                                                   object: nil, queue: .main) { _ in handler(.wake) }
             },
             showParkConfirm: { ids, monitors in MainActor.assumeIsolated { ParkConfirmPanels.shared.show(on: ids, monitors: monitors) } },
-            hideParkConfirm: { MainActor.assumeIsolated { ParkConfirmPanels.shared.hide() } })
+            hideParkConfirm: { MainActor.assumeIsolated { ParkConfirmPanels.shared.hide() } },
+            crashGuard: { on in MainActor.assumeIsolated { if on { MissingGuard.need(.displays) } else { MissingGuard.release(.displays) } } })
     }
 }
 
@@ -386,6 +389,7 @@ struct TrustedDisplay: Codable, Equatable {
         inputs = MonitorInputsModel(store: store, after: environment.after)
         parked = ParkedStore.load(store.defaults)
         trusted = TrustedDisplay.load(store.defaults)
+        if !parked.isEmpty { environment.crashGuard(true) }
         inputs.monitors = self
         inputsChanged = inputs.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         if environment.isSystem { Monitors.live = self }
@@ -436,6 +440,9 @@ struct TrustedDisplay: Codable, Equatable {
     }
     @Published private(set) var pendingConfirm: PendingConfirm?
     var confirmSeconds = 15
+
+    /// Missing'in her ekrana en son gönderdiği giriş (güven kuralı için)
+    private(set) var lastSentInput: [CGDirectDisplayID: Int] = [:]
 
     /// "Kalsın" denen ekranlar (görünür olduğu bilinir)
     private(set) var trusted: [TrustedDisplay] = []
@@ -504,8 +511,15 @@ struct TrustedDisplay: Codable, Equatable {
     }
 
     private func setParked(_ list: [ParkedMonitor]) {
+        let had = !parked.isEmpty
         parked = list
         ParkedStore.save(parked, defaults)
+        // Çökerse ekranları bekçi süreç geri açar (yalnız kayıt varken çalışır)
+        if had != !parked.isEmpty { environment.crashGuard(!parked.isEmpty) }
+        let ids = Set(parked.map(\.displayID))
+        retryCounts = retryCounts.filter { ids.contains($0.key) }
+        pollState = pollState.filter { ids.contains($0.key) }
+        ensureParkPolling()
     }
 
     private func updateRecord(_ id: CGDirectDisplayID, _ change: (inout ParkedMonitor) -> Void) {
@@ -610,10 +624,22 @@ struct TrustedDisplay: Codable, Equatable {
         func next(_ i: Int) {
             guard i < candidates.count else { done(false); return }
             let (cid, mac, wasConfirmed) = candidates[i]
-            readInput(cid, fresh: true) { [weak self] v in
-                // Onaylanmış ekran: okunamasa da sayılır, yeter ki bilinen girişi (az önce geçirilen dahil) başka olmasın
-                let known = self?.displays.first(where: { $0.id == cid })?.currentInput ?? v
-                if v == mac || (wasConfirmed && (known == nil || known == mac)) { done(true) } else { next(i + 1) }
+            if wasConfirmed {
+                // Onaylanmış ekran güvenini yalnız şunlarla yitirir: Missing onu en son Bu Mac dışı bir girişe geçirdi,
+                // ya da arka arkaya iki taze okuma aynı Bu Mac dışı değeri verdi. Tek tuhaf okuma güveni bozmaz.
+                let sentAway = lastSentInput[cid].map { $0 != mac } ?? false
+                readInput(cid, fresh: true) { [weak self] v1 in
+                    if v1 == mac { done(true); return }
+                    if sentAway { next(i + 1); return }
+                    guard let self, let v1 else { done(true); return }
+                    self.readInput(cid, fresh: true) { v2 in
+                        if v2 == v1 { next(i + 1) } else { done(true) }
+                    }
+                }
+                return
+            }
+            readInput(cid, fresh: true) { v in
+                if v == mac { done(true) } else { next(i + 1) }
             }
         }
         next(0)
@@ -749,6 +775,7 @@ struct TrustedDisplay: Codable, Equatable {
                 if p.returnToMac { self.watchReturn(id, waited: 0) } else { self.dropRecord(id) }
             } else {
                 self.parkNotes[id] = .didNotReturn      // her durumda: "Geri getir" yeniden tıklanabilir
+                self.scheduleTimedRetry(id)
             }
         }
     }
@@ -772,9 +799,15 @@ struct TrustedDisplay: Codable, Equatable {
         updateRecord(id) { $0.wantsOn = true; $0.returnToMac = true }
         if pendingConfirm?.displayID == id { closeConfirm() }
         parkNotes[id] = .returning
+        retryCounts[id] = 0          // tıklama yeni bir deneme dizisi başlatır
         displayOp(id, on: true) { [weak self] ok in
             guard let self, self.isParked(id) else { return }
-            if ok { self.watchReturn(id, waited: 0) } else { self.parkNotes[id] = .didNotReturn }
+            if ok {
+                self.watchReturn(id, waited: 0)
+            } else {
+                self.parkNotes[id] = .didNotReturn
+                self.scheduleTimedRetry(id)
+            }
         }
     }
 
@@ -805,11 +838,113 @@ struct TrustedDisplay: Codable, Equatable {
 
     /// Açılması istenen ama henüz açılamamış kayıtlar: yeniden dene (panel açıldı, ekran değişti, uyandı)
     private func retryPending() {
-        let screens = environment.screens()
         for p in parked where p.wantsOn && parkNotes[p.displayID] != .returning && !enableQueued.contains(p.displayID) {
-            if case .present(let s) = presence(p, in: screens) { finishReturn(p, screen: s); continue }
-            unpark(id: p.displayID)
+            retryEnable(p)
         }
+    }
+
+    /// Açmadan önce bak: ekran zaten görünüyor ya da bağlıysa çağrı yapılmaz (açık ekranı açmak hata verir)
+    private func retryEnable(_ p: ParkedMonitor) {
+        if case .present(let s) = presence(p, in: environment.screens()) { finishReturn(p, screen: s); return }
+        if environment.onlineDisplays().contains(where: { $0.id == p.displayID }) {
+            if p.returnToMac { watchReturn(p.displayID, waited: 0) } else { dropRecord(p.displayID) }
+            return
+        }
+        unpark(id: p.displayID)
+    }
+
+    // MARK: Zamanlı yeniden deneme
+
+    /// Açma başarısız olduğunda: 3 sn'de bir, bir dizide en çok 10 kez; sonra yalnız olaylarla. "Geri getir" diziyi sıfırlar.
+    var timedRetryInterval: TimeInterval = 3
+    var timedRetryLimit = 10
+    private var retryCounts: [CGDirectDisplayID: Int] = [:]
+    private var retryArmed: Set<CGDirectDisplayID> = []
+
+    private func scheduleTimedRetry(_ id: CGDirectDisplayID) {
+        guard isParked(id), !retryArmed.contains(id), retryCounts[id, default: 0] < timedRetryLimit else { return }
+        retryArmed.insert(id)
+        environment.after(timedRetryInterval) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.retryArmed.remove(id)
+                guard let p = self.parked.first(where: { $0.displayID == id }), p.wantsOn,
+                      self.parkNotes[id] == .didNotReturn, !self.enableQueued.contains(id) else { return }
+                self.retryCounts[id, default: 0] += 1
+                self.retryEnable(p)
+            }
+        }
+    }
+
+    // MARK: Kapalıyken giriş yoklaması
+
+    /// Kapalı sayılan monitör kendi düğmesiyle Bu Mac'e döndürülürse: servisi listede ve tekse 4 sn'de bir 0x60 okunur;
+    /// arka arkaya iki kez Bu Mac'in girişi okunursa ekran yalnızca açılır (giriş komutu yok). 5 kez üst üste
+    /// okunamayan monitör artık yoklanmaz.
+    var parkPollInterval: TimeInterval = 4
+    var parkPollFailLimit = 5
+    private struct PollState { var macHits = 0; var failures = 0; var inFlight = false }
+    private var pollState: [CGDirectDisplayID: PollState] = [:]
+    private var parkPollArmed = false
+
+    private func pollTransport(_ p: ParkedMonitor) -> DDCTransport? {
+        guard !p.wantsOn, pendingConfirm?.displayID != p.displayID, pollState[p.displayID]?.failures ?? 0 < parkPollFailLimit,
+              inputs.profile(for: p.key)?.macInput != nil else { return nil }
+        let matching = environment.services().filter { serviceMatches($0, p.key) }
+        return matching.count == 1 ? matching[0].transport : nil
+    }
+
+    private func ensureParkPolling() {
+        // Yoklanacak kayıt yoksa (hepsi açılmak isteniyor ya da 5 kez okunamadı) zamanlayıcı kurulmaz
+        guard !parkPollArmed, parked.contains(where: { !$0.wantsOn && (pollState[$0.displayID]?.failures ?? 0) < parkPollFailLimit })
+        else { return }
+        parkPollArmed = true
+        environment.after(parkPollInterval) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.parkPollArmed = false
+                self.parkPollTick()
+                self.ensureParkPolling()
+            }
+        }
+    }
+
+    private func parkPollTick() {
+        for p in parked {
+            let id = p.displayID
+            guard pollState[id]?.inFlight != true, let t = pollTransport(p) else { continue }
+            pollState[id, default: PollState()].inFlight = true
+            let key = p.key
+            io.async {
+                let r = DDCOps.get(t, vcp: 0x60)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self.parkPollResult(id, key: key, r) }
+                }
+            }
+        }
+    }
+
+    private func parkPollResult(_ id: CGDirectDisplayID, key: MonitorKey, _ r: VCPRead) {
+        guard var st = pollState[id], let p = parked.first(where: { $0.displayID == id }), p.key == key else {
+            pollState[id] = nil
+            return
+        }
+        st.inFlight = false
+        let prof = inputs.profile(for: key)
+        if case .value(let c, _) = r {
+            st.failures = 0
+            let v = (prof?.method ?? .standard60).normalize(read: c & 0xFF, known: prof?.inputs.map(\.value) ?? [])
+            st.macHits = (v == prof?.macInput) ? st.macHits + 1 : 0
+        } else {
+            st.failures += 1
+            st.macHits = 0
+        }
+        pollState[id] = st
+        guard st.macHits >= 2, !p.wantsOn, pendingConfirm?.displayID != id else { return }
+        // Kullanıcı monitörü kendi düğmesiyle Bu Mac'e döndürdü: yalnızca ekranı aç
+        updateRecord(id) { $0.returnToMac = false }
+        pollState[id] = nil
+        if let cur = parked.first(where: { $0.displayID == id }) { retryEnable(cur) }
     }
 
     // MARK: Sistem olayları
@@ -932,7 +1067,9 @@ struct TrustedDisplay: Codable, Equatable {
         guard !list.isEmpty else { return [] }
         var kept: [ParkedMonitor] = []
         var opened: [CGDirectDisplayID] = []
+        let online = Set(environment.onlineDisplays().map(\.id))
         for p in list {
+            if online.contains(p.displayID) { continue }      // zaten açık: çağrı yok (açık ekranı açmak hata verir)
             if environment.setDisplayEnabled(p.displayID, true) {
                 opened.append(p.displayID)
             } else {
@@ -1099,6 +1236,7 @@ struct TrustedDisplay: Codable, Equatable {
 
     /// Geçiş gönderildi: monitör muhtemelen bu girişte, ama okununcaya kadar geçici
     func noteInput(_ value: Int?, for id: CGDirectDisplayID) {
+        lastSentInput[id] = value
         guard let i = displays.firstIndex(where: { $0.id == id }) else { return }
         displays[i].provisionalInput = value
     }

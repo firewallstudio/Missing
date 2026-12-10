@@ -2,6 +2,14 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.10.0
+
+- Setup redone: every feature is listed on its own and stays off until you choose it. Features that need Accessibility carry a yellow mark, and the info button beside each feature (also in Settings › Features) explains what it does and what it needs. The permissions step lists only what your choices need; the first page has Import a settings file…
+- A feature that is off asks for nothing and runs nothing: with no feature that needs Accessibility turned on, Missing never asks for it and installs no keyboard listener. A feature you turn off in Settings › Features stops at once. After updating, your features stay as they were and nothing new is asked
+- Right-click a row on the Shortcuts page: Change Shortcut…, Turn Off Shortcut, Turn On Shortcut, Restore Default Shortcut. Screenshots, split screen, file search, keep awake and the Files tab switcher can take new keys; ⌘Tab and ⌥Tab can be turned off; the sound output shortcut can be ⌘⇧ or ⌘⇪. macOS's own shortcut (such as ⌘⇧3) comes back when Missing's moves or is turned off; keys used by macOS or by another Missing shortcut are refused
+- Settings › Transfer Settings: Export… writes every setting to one file, Import… on another Mac brings them in and reopens Missing, and Undo goes back for 24 hours. Your home folder path is not written to the file; device, disk and folder names are. Open tabs, history, displays treated as off and granted permissions stay on this Mac; on another Mac, pick your monitors' This Mac input again
+- External displays: a display treated as off comes back by itself within a few seconds when you switch the monitor back to this Mac with its own buttons (if the monitor still answers the Mac); a display that does not come back is retried; if Missing quits unexpectedly, the displays are turned back on; a single odd reading no longer undoes Keep
+
 ## 4.9.0
 
 - Missing Video: the video editor and the B-roll window open as their own app, with a Dock icon and a place in ⌘Tab, so the editor no longer disappears behind other windows. Quitting it, or logging out, with unsaved changes asks about each edited video first. If it can't start, the editor opens inside Missing as before

@@ -4,6 +4,8 @@ import SwiftUI
 
 // MARK: - Dosyalar sekme değiştirici (⌘")
 //
+// Tuşları Kısayollar sayfasından değiştirilebilir (ShortcutBindings); aşağıda ⌘ yazan her yer o tuşlar için de geçerli.
+//
 // ⌘ basılıyken " (ABD klavyesinde `) her basışta bir sonraki sekmeyi seçer, ⇧ ile geri gider.
 // ⌘ bırakılınca seçilen sekmeye geçilir; Esc vazgeçer. Görünüm ⌘Tab paneliyle aynı:
 // koyu cam, kartlar, seçili kartta kırmızı kenar ve parıltı.
@@ -13,11 +15,24 @@ import SwiftUI
 
     /// ⌘" tuşu mu? Türkçe Q (ISO) klavyede " 1'in solundaki tuştur (kod 10); ISO'da 50 kodu
     /// ⌘< (ekranı böl) olduğundan 50 yalnızca ANSI (ABD) klavyede, orada ` tuşu olarak sayılır.
-    static func isSwitchKey(_ code: Int64, chars: String? = nil) -> Bool {
+    nonisolated static func isSwitchKey(_ code: Int64, chars: String? = nil) -> Bool {
         if let chars, ["\"", "é", "`", "~"].contains(chars) { return true }
         if code == 10 { return true }
         if code == 50 { return KBGetLayoutType(Int16(LMGetKbdType())) == kKeyboardANSI }
         return false
+    }
+
+    /// Genel tuş yakalayıcıdaki basış sekme değiştiricinin mi: nil değil, değilse geri mi (⇧).
+    /// Kapalıysa hiç eşleşmez; değiştirilmemişse bugünkü gibi yalnız tuş koduna bakılır.
+    static func tapMatch(_ code: Int64, _ flags: CGEventFlags, _ event: CGEvent?) -> Bool? {
+        guard FilesSettings.tabSwitcherEnabled else { return nil }
+        let k: KeyInput
+        if ShortcutBindings.custom(.filesTabs) != nil, let event {
+            k = KeyInput.from(event)
+        } else {
+            k = KeyInput(code: code, mods: KeyMods(flags))
+        }
+        return ShortcutBindings.filesTabsMatch(k, viaTap: true)
     }
 
     /// Önde bir Dosyalar penceresi var mı (genel kısayol dinleyicisi için)
@@ -55,7 +70,8 @@ import SwiftUI
 
     private func handle(_ e: NSEvent) -> Bool {
         if e.type == .flagsChanged {
-            if isVisible, !e.modifierFlags.contains(.command) { commit() }
+            // Basılı tutulan değiştirici (⌘ ya da seçilen kısayolunki) bırakılınca seçilen sekmeye geç
+            if isVisible, !KeyMods(e.modifierFlags).isSuperset(of: ShortcutBindings.filesTabsHold) { commit() }
             return false
         }
         if isVisible {
@@ -67,10 +83,9 @@ import SwiftUI
             default: break
             }
         }
-        let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
-        guard mods == .command || mods == [.command, .shift],
-              Self.isSwitchKey(Int64(e.keyCode), chars: e.charactersIgnoringModifiers) else { return false }
-        return press(back: mods.contains(.shift))
+        guard FilesSettings.tabSwitcherEnabled,
+              let back = ShortcutBindings.filesTabsMatch(KeyInput.from(e), viaTap: false) else { return false }
+        return press(back: back)
     }
 
     private func show(for c: FilesWindowController, back: Bool) {

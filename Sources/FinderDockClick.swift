@@ -72,7 +72,7 @@ private func finderDockCallback(_ proxy: CGEventTapProxy, _ type: CGEventType, _
 
     /// Ayara göre başlatır ya da durdurur
     func apply() {
-        if FinderDockSettings.enabled && FilesSettings.enabled && AXIsProcessTrusted() { start() } else { stop() }
+        if FinderDockSettings.enabled && FilesSettings.enabled && PermissionAccess.axTrusted() { start() } else { stop() }
     }
 
     private func start() {

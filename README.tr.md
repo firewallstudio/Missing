@@ -33,6 +33,7 @@ Missing, çoğu zaman ayrı bir uygulama kurarak çözülen işleri bir araya ge
 - [Menü çubuğu paneli](#menü-çubuğu-paneli)
 - [Kullanmadığını kapat](#kullanmadığını-kapat)
 - [Kısayollar](#kısayollar)
+- [Ayarları başka bir Mac'e taşı](#ayarları-başka-bir-mace-taşı)
 - [Gizlilik ve izinler](#gizlilik-ve-izinler)
 - [Kurulum ve güncelleme](#kurulum-ve-güncelleme)
 - [Kaynaktan derleme](#kaynaktan-derleme)
@@ -110,8 +111,9 @@ Ekolayzır ve ses dengeleyici **macOS 14.2 ya da sonrasını** ister. macOS'un k
 - Mac'in bağlı olduğu giriş **Bu Mac** etiketini taşır. Monitör başka bir girişi gösterirken Mac'e bağlı kalırsa (çoğunlukla HDMI'da) **Geri dön** düğmesi çıkar.
 - **Başka girişteyken kapalı say** (monitör başına, Ayarlar'da girişlerinin altında, başta kapalı): o monitörü menü çubuğundan başka bir girişe geçirince Mac birkaç saniye sonra onu çıkarılmış sayar; imleç oraya kaçmaz, pencereleri diğer ekranlara geçer. Panel onu **Kapalı sayılıyor** ve **Geri getir** ile gösterir; buna ya da Mac'in kendi girişine basmak ekranı yeniden açar ve monitörü Mac'e geçirir.
 - Bunu hemen yapması için Missing'in hâlâ görebildiğin bir ekran olduğunu bilmesi gerekir: Mac'in kendi ekranı açık, başka bir monitör bu Mac'i gösteriyor ya da o ekranı daha önce onayladın. Yoksa diğer ekranlarında 15 saniyelik bir soru çıkar, **Monitör A kapalı sayılıyor**: **Kalsın** kapalı tutar ve o ekran bir daha sorulmaz; **Geri al** ya da yanıt vermemek onu geri getirir. Açık kalacak başka ekran yoksa hiçbir şey kapatılmaz ve panel birkaç saniye **Kapalı sayılmadı** gösterir. Missing ekranları çıkarken, bir sonraki açılışta, öbür ekran gidince ve düğmeyi ya da özelliği kapatınca geri verir.
+- Monitörü kendi düğmeleriyle bu Mac'e döndürürsen kapalı sayılan ekran, monitör Mac'e yanıt verdiği sürece birkaç saniyede kendiliğinden geri gelir. Geri gelmeyen ekran yeniden denenir; Missing beklenmedik biçimde kapanırsa küçük bir bekçi süreç ekranı yeniden açar.
 
-Sınırlar: monitörün DDC/CI desteklemesi gerekir, bazıları komutları yok sayar. Monitör başka girişe geçince Mac çoğu zaman onunla konuşamaz; geri dönmek için monitörün kendi düğmesini ya da öbür cihazı kullan. Aynı nedenle **Geri getir**'den sonra da monitörün kendi giriş düğmesi gerekebilir; kapalı say yalnız Missing'den yapılan geçişleri bilir, monitörün düğmeleriyle yapılanları bilmez. Aynı modelden iki monitör birbirinden ayırt edilemediği için kapalı sayılmaz; girişleri yine değiştirilebilir. Sadece Apple Silicon; DisplayLink yuvalarından çalışmaz.
+Sınırlar: monitörün DDC/CI desteklemesi gerekir, bazıları komutları yok sayar. Monitör başka girişe geçince Mac çoğu zaman onunla konuşamaz; geri dönmek için monitörün kendi düğmesini ya da öbür cihazı kullan. Aynı nedenle **Geri getir**'den sonra da monitörün kendi giriş düğmesi gerekebilir; monitörün düğmeleriyle yapılan geçiş ancak monitör Mac'e yanıt veriyorsa fark edilir. Aynı modelden iki monitör birbirinden ayırt edilemediği için kapalı sayılmaz; girişleri yine değiştirilebilir. Sadece Apple Silicon; DisplayLink yuvalarından çalışmaz.
 
 ## Dosyalar
 
@@ -236,7 +238,7 @@ Ayarların yanındaki önizleme, değiştirdikçe paneli gösterir.
 
 <div align="center"><img src="docs/images/tr/features.gif" alt="Animasyon: Ayarlar › Özellikler. Dosyalar penceresi, Mouse, Uyanık tut ve Temizlik kapatılınca sayfaları kenar çubuğundan kalkar; ardından arama kutusuna ses yazınca eşleşen ayarlar listelenir" width="820"></div>
 
-**Ayarlar › Özellikler** her özelliği kendi düğmesiyle, kenar çubuğundaki gibi gruplu listeler: Pencereler, Ses, Ekran, Dosyalar, Finder ve Dock, Mouse ve Sistem. Kapattığın özellik kenar çubuğundan, menü çubuğu panelinden, Kısayollar ve İzinler sayfalarından kalkar; izin istemez, çalışmaz. Yeniden açınca ayarları bıraktığın gibidir. Başka bir özelliğe bağlı olan onunla birlikte kapanır ve geri gelir: sekme değiştirici, Finder yerine Dosyalar, Dock'taki Finder ve B-roll video Dosyalar penceresiyle; gruplu görünüm, pencereleri her zaman bul ve tarayıcı profilleri pencere değiştiricilerle; ses tuşlarıyla monitör sesi harici monitörlerle.
+**Ayarlar › Özellikler** her özelliği kendi düğmesiyle, kenar çubuğundaki gibi gruplu listeler: Pencereler, Ses, Ekran, Dosyalar, Finder ve Dock, Mouse ve Sistem. Kapattığın özellik kenar çubuğundan, menü çubuğu panelinden, Kısayollar ve İzinler sayfalarından kalkar; izin istemez, çalışmaz. Yeniden açınca ayarları bıraktığın gibidir. Her özelliğin yanındaki **ⓘ** düğmesi ne yaptığını, kısayolunu ve neye ihtiyaç duyduğunu anlatır. Başka bir özelliğe bağlı olan onunla birlikte kapanır ve geri gelir: sekme değiştirici, Finder yerine Dosyalar, Dock'taki Finder ve B-roll video Dosyalar penceresiyle; gruplu görünüm, pencereleri her zaman bul ve tarayıcı profilleri pencere değiştiricilerle; ses tuşlarıyla monitör sesi harici monitörlerle.
 
 Kenar çubuğunun üstündeki **arama kutusu** özellikleri ve ayarları adından bulur.
 
@@ -259,11 +261,17 @@ Kenar çubuğunun üstündeki **arama kutusu** özellikleri ve ayarları adında
 
 <div align="center"><img src="docs/images/tr/shortcuts.png" alt="Ayarlar › Kısayollar: canlandırmalı örneğiyle pencere değiştirici grubu ve her tuş için bir satır" width="820"></div>
 
-**Ayarlar › Kısayollar**, açık özelliklerinin bütün kısayollarını özelliğe göre gruplu listeler; başlıcaları kısa bir canlandırmayla gösterilir.
+**Ayarlar › Kısayollar**, açık özelliklerinin bütün kısayollarını özelliğe göre gruplu listeler; başlıcaları kısa bir canlandırmayla gösterilir. Bir satıra sağ tıkla: **Kısayolu değiştir…**, **Kısayolu kapat** ya da **Varsayılan kısayola dön**. Ekran görüntüsü tuşları, ekranı bölme, dosya arama, uyanık tutma ve Dosyalar'ın sekme değiştiricisi ⌘ ya da ⌃ içeren her birleşimi alır; ⌘Tab ve ⌥Tab yalnız kapatılabilir; ses çıkışı kısayolu ⌘⇧ ya da ⌘⇪ olur. macOS'un ya da başka bir Missing kısayolunun kullandığı tuşlar kabul edilmez. Missing'in kısayolu taşınınca ya da kapanınca macOS'un kendisininki (⌘⇧3, ⌘<, Spotlight'ın ⌘Space'i) yine çalışır.
+
+## Ayarları başka bir Mac'e taşı
+
+**Ayarlar › Ayarları Taşı › Dışa aktar…** bütün ayarları tek bir dosyaya, `Missing Ayarları.missingsettings`'e yazar. Öbür Mac'te **İçe aktar…** dosyayı denetler, bir kez sorar, uygular ve Missing'i yeniden açar; **Geri al** 24 saat boyunca öncekilere döndürür. Ev klasörünün yolu dosyaya yazılmaz (yollar `~/…` olarak saklanır); cihaz, disk ve klasör adları yazılır. Açık sekmeler, geçmiş, kapalı sayılan ekranlar, girişte başlatma ve verilen izinler her Mac'te kendinde kalır; yeni Mac'te monitörlerin **Bu Mac** girişini yeniden seçersin. Kurulumun ilk sayfası da böyle bir dosyayı alabilir.
 
 ## Gizlilik ve izinler
 
-İlk açılışta Missing hangi özellikleri kullanacağını sorar ve sadece onların gerektirdiği izinleri ister. **Ayarlar › İzinler** özelliklerinin kullandığı izinleri gösterir:
+<div align="center"><img src="docs/images/tr/setup.png" alt="İlk kurulum: Missing'e hoş geldin, Pencereler ve Ses özellikleri anahtarlarıyla tek tek listelenmiş, ⌘Tab değiştirici, Ekranı böl, Ses cihazı kısayolu ve Ekolayzır seçili, Erişilebilirlik isteyenlerde sarı işaret, her birinin yanında bilgi düğmesi, Ayar dosyasından al… ve Devam" width="420"></div>
+
+İlk açılışta her özellik tek tek listelenir ve sen seçene kadar kapalıdır; Erişilebilirlik isteyenlerde sarı bir işaret var, **ⓘ** düğmesi her birinin tam olarak neye ihtiyaç duyduğunu söyler. Missing sonra yalnız seçtiklerinin istediğini sorar; kapalı özellik hiçbir şey istemez: Erişilebilirlik isteyen bir özellik açık değilse Missing bu izni hiç sormaz ve tuş dinleyicisi kurmaz. Güncelleme özelliklerini olduğu gibi bırakır, yeni bir şey sormaz. **Ayarlar › Genel › Kurulum** seçimi yeniden yaptırır. **Ayarlar › İzinler** özelliklerinin kullandığı izinleri gösterir:
 
 - **Erişilebilirlik:** kısayollar, ses tuşları, ⌥ + tekerlekle yakınlaştırma ve pencerelere geçmek, kapatmak, yerleştirmek için.
 - **Ekran Kaydı:** pencere önizlemeleri, ekran görüntüsü ve ekran kaydı için.

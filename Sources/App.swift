@@ -25,8 +25,19 @@ import UserNotifications
     private let finderSearch = FinderSearchHook()
     private var model: SettingsModel!
     private var fileSearch: FileSearchController!
-    private var permTimer: Timer?
     private var guardTimer: Timer?
+    /// İzin, bekleme ve ortak tuş yakalayıcı: yalnız açık özellikler isterse (bkz. InputGate)
+    private lazy var gate = InputGate(ops: .init(
+        startSharedTap: { [weak self] in self?.startSharedTap() },
+        stopSharedTap: { [weak self] in self?.stopSharedTap() },
+        sharedTapRunning: { [weak self] in self?.sharedTapOn ?? false },
+        syncListeners: { [weak self] in self?.syncListeners() },
+        schedule: { interval, tick in
+            let t = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
+            return { t.invalidate() }
+        }))
+    /// Ortak tuş yakalayıcı kapı tarafından açıldı mı
+    private var sharedTapOn = false
     private var secureActive = false
     private var lastSecureNotice = Date.distantPast
     private var bag = Set<AnyCancellable>()
@@ -46,6 +57,9 @@ import UserNotifications
         gSwitcher = switcher
         gAudioKeys = audioKeys
         gExtraKeys = extraKeys
+        // Bir kez: yeni kurulumda her özellik kapalı yazılır (kurulumda tek tek seçilir); eski kurulumda güncelleme
+        // yüzünden yeni izin sorulmasın diye eski sürümün sormadığı özellikler "sessiz" işaretlenir
+        PermissionLegacy.run()
         // Önceki çalışma kısayolları kapalı bırakmış olabilir (çökme, zorla kapatma): önce hepsini aç,
         // Missing kısayolları dinlemeye başlayınca yalnızca gerekenler yeniden kapanır
         setNativeHotkeys(allManagedNativeHotkeys, enabled: true)
@@ -74,6 +88,20 @@ import UserNotifications
         let model = SettingsModel(store: store)
         self.model = model
         model.onOpenSetup = { [weak self] in self?.showSetup() }
+        onboarding.settingsModel = model
+        FeatureEnv.settingsModel = model
+        // Özellik açılıp kapanınca: izin, bekleme ve yakalayıcı hemen yeni duruma
+        FeatureEnv.onApplied = { [weak self] in
+            guard let self, Onboarding.done else { return }
+            self.gate.sync()
+        }
+        // Kısayol açıldı / kapandı / değişti (uyanık tut tuşu, çekim tuşları…): ihtiyaç değişmiş olabilir
+        NotificationCenter.default.addObserver(forName: ShortcutBindings.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, Onboarding.done else { return }
+                self.gate.sync()
+            }
+        }
         model.onEQChanged = { Equalizer.shared.apply() }
         model.onPowerChanged = {
             if PowerProfiles.active { PowerProfiles.shared.start() } else { PowerProfiles.shared.stop() }
@@ -92,16 +120,23 @@ import UserNotifications
         }
         FinderReplacement.apply()
         FilesManager.shared.openSettings = { [weak self] in self?.settings.show(page: .files) }
-        model.onNativeTabChanged = { [weak self] in self?.switcher.applyNative() }
+        model.onNativeTabChanged = { [weak self] in
+            guard !Switcher.nativeCmdTabOn else { return }   // Güvenli Giriş ⌘Tab'ı macOS'a geri verdiyse dokunma
+            self?.switcher.applyNative()
+        }
         model.onDeepScanChanged = { [weak self] in self?.switcher.deepScopeChanged() }
         model.onDockDragChanged = { [weak self] in self?.dockDrag.start() }
         model.onHotkeyChanged = { [weak self] in self?.applyAudioKeySettings() }
         model.onPreviewsChanged = { [weak self, weak model] in
             guard let self, let model else { return }
-            if Onboarding.done, model.anyPreviews, !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+            if Onboarding.done, model.anyPreviews { PermissionAccess.askScreenRecording() }
             if !model.anyPreviews { self.switcher.clearThumbs() }
         }
-        model.onShortcutsChanged = { [weak self] in self?.applyExtraNative() }
+        model.onShortcutsChanged = { [weak self] in
+            guard let self else { return }
+            if Onboarding.done { self.gate.sync() }   // çekim tuşlarının hepsi kapandıysa ortak yakalayıcı gerekmeyebilir
+            self.applyExtraNative()
+        }
         model.onSnapBarChanged = { [weak self] in self?.applySnapBar() }
         model.onInstallUpdate = { [weak self] release in self?.installUpdate(release) }
         settings = SettingsWindowController(model: model)
@@ -110,6 +145,9 @@ import UserNotifications
         // Ekran çekimi ve ekran bölme
         capture = CaptureController(hud: hud)
         capture.onRecordingChanged = { [weak self] _ in self?.updateIcon() }
+        // Ayar dosyası kayıt sürerken alınmaz; 24 saatten eski geri al kaydı sayfa açılmadan silinir
+        SettingsTransfer.env.isRecording = { [weak self] in self?.capture.isRecording ?? false }
+        _ = SettingsTransfer.lastImport()
         extraKeys.onScreenshot = { [weak self] in self?.capture.screenshotCurrentScreen() }
         extraKeys.onArea = { [weak self] in self?.capture.screenshotArea() }
         extraKeys.onCaptureMenu = { [weak self] in self?.capture.paletteOrStop() }
@@ -132,7 +170,7 @@ import UserNotifications
         gFinderSearch = finderSearch
         model.onFileSearchChanged = { [weak self] in
             if FileSearchSettings.enabled {
-                if self?.switcher.isRunning == true { self?.finderSearch.start() }
+                if self?.sharedTapOn == true { self?.finderSearch.start() }
             } else { self?.finderSearch.stop() }
             if FileSearchSettings.enabled { FileIndex.shared.start() } else {
                 self?.fileSearch.close(restore: true)
@@ -180,7 +218,7 @@ import UserNotifications
             let bid = app?.bundleIdentifier
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.switcher.isRunning, !self.secureActive { self.extraKeys.applySpotlight() }
+                if self.sharedTapOn, !self.secureActive { self.extraKeys.applySpotlight() }
                 guard let dev = self.store.applyAppDevice(bundleID: bid) else { return }
                 if self.store.showHUD { self.hud.show(name: dev.name, symbol: dev.symbol) }
             }
@@ -194,21 +232,28 @@ import UserNotifications
     /// Kurulum ekranı (ilk açılışta ve Ayarlar › Genel'den)
     private func showSetup() {
         settings.close()
-        onboarding.show { [weak self] in self?.finishSetup() }
+        let first = !Onboarding.done   // ayar dosyasından alınınca done yazılır: karar açılıştaki duruma göre
+        onboarding.show { [weak self] in self?.finishSetup(first: first) }
     }
 
-    private func finishSetup() {
-        let first = !Onboarding.done
+    private func finishSetup(first: Bool) {
         Onboarding.done = true
         applyFeatureSettings()
+        OptionZoomController.shared.refresh()   // kurulum bitmeden ⌥ + tekerlek yakalayıcısı kurulmaz
         model.refresh()
-        if first || !switcher.isRunning { startFeatures() }
+        // Sonradan açılan kurulum: seçimler zaten uygulandı (sorular kurulumda susturulmuştu); izin ve dinleyiciler
+        if first {
+            startFeatures()
+        } else {
+            if PermissionNeeds.screenRecordingAtLaunch { PermissionAccess.askScreenRecording() }
+            gate.launch()
+        }
     }
 
     /// Kurulumda değişen açık/kapalı ayarlarını çalışan parçalara uygula
     private func applyFeatureSettings() {
         applyAudioKeySettings()
-        if switcher.isRunning { switcher.applyNative() }
+        if sharedTapOn { switcher.applyNative() }
         applyExtraNative()
         dockDrag.start()
         applySnapBar()
@@ -232,35 +277,39 @@ import UserNotifications
             self?.menuPanel.actions.refresh()
         }
         Equalizer.shared.activate()
-        if model.anyPreviews, !CGPreflightScreenCaptureAccess() {
-            _ = CGRequestScreenCaptureAccess()
-        }
-        let trusted: Bool
-        if Onboarding.needsAccessibility {
-            let opts = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-            trusted = AXIsProcessTrustedWithOptions(opts)
-        } else {
-            trusted = AXIsProcessTrusted()
-        }
-        if trusted {
-            startInput()
-        } else if permTimer == nil {
-            // Sadece izin verilene kadar çalışır, sonra kendini kapatır.
-            permTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, AXIsProcessTrusted() else { return }
-                    self.permTimer?.invalidate(); self.permTimer = nil
-                    self.startInput()
-                }
-            }
-        }
+        // 4.9'daki gibi açılışta yalnız pencere önizlemeleri için (ekran çekimi kullanırken sorar)
+        if PermissionNeeds.screenRecordingAtLaunch { PermissionAccess.askScreenRecording() }
+        // Erişilebilirlik: yalnız sorabilecek açık bir özellik isterse bir kez; hiçbiri istemiyorsa izin okunmaz,
+        // bekleme zamanlayıcısı ve ortak tuş yakalayıcı kurulmaz
+        gate.launch()
     }
 
-    private func startInput() {
-        inputStarted = true
-        startMouse()
+    /// Ortak tuş yakalayıcı (⌘Tab, ses kısayolu, ekran çekimi, ⌘<, ⌘Space, ⌘⇧<, ⌘", ses tuşları, fare 4/5)
+    private func startSharedTap() {
+        if switcher.isRunning { switcher.applyNative() } else { switcher.start() }   // stop() yakalayıcıyı tamamen kaldırır
+        sharedTapOn = switcher.isRunning
+        guard sharedTapOn else { return }
+        extraKeys.forgetNativeState()
+        applyExtraNative()
         if FileSearchSettings.enabled { finderSearch.start() }
-        switcher.start()
+    }
+
+    /// Ona ihtiyaç duyan son özellik kapandı: yakalayıcı durur, macOS'un kısayolları geri gelir
+    private func stopSharedTap() {
+        guard sharedTapOn else { return }
+        sharedTapOn = false
+        secureActive = false
+        Switcher.nativeCmdTabOn = false
+        switcher.stop()
+        restoreNativeHotkeys()
+        extraKeys.forgetNativeState()
+        finderSearch.stop()
+    }
+
+    /// Ortak yakalayıcı dışındaki dinleyiciler: her biri kendi bayrağına göre başlar ya da durur
+    private func syncListeners() {
+        startMouse()
+        if FileSearchSettings.enabled && sharedTapOn { finderSearch.start() } else { finderSearch.stop() }
         OptionZoomController.shared.ensureTaps()   // ⌥ + tekerlek: kaydırma yakalayıcısı (kapalı başlar)
         applyExtraNative()
         dockDrag.start()
@@ -269,7 +318,7 @@ import UserNotifications
     }
 
     /// Dinleyiciler başladı mı (izin geldikten sonra)
-    private var inputStarted = false
+    private var inputStarted: Bool { gate.inputStarted }
 
     /// Bölme çubuğu yalnız özelliği (ve ekranı böl) açıkken sürüklemeleri dinler
     private func applySnapBar() {
@@ -321,7 +370,7 @@ import UserNotifications
 
     /// macOS'un ⌘⇧3/4/5/6 ve ⌘< kısayollarını ayarlara göre kapat/aç (sadece kısayol dinleyicisi çalışıyorsa)
     private func applyExtraNative() {
-        guard switcher.isRunning, !secureActive else { return }
+        guard sharedTapOn, !secureActive else { return }
         extraKeys.applyNative()
     }
 
@@ -388,16 +437,15 @@ import UserNotifications
 
     private func guardTick() {
         mouseDisplayTick()
-        // İzin var ama dinleyici kurulamamışsa yeniden dene
-        if Onboarding.done, MouseEngine.shared.config.enabled, !MouseEngine.shared.isRunning, AXIsProcessTrusted() {
+        // Yalnız açık özellikler için: izin var ama dinleyici kurulamamışsa yeniden dene (izin okunması da
+        // ancak o özellik açıkken); hiçbir özellik Erişilebilirlik istemiyorsa izin okunmaz
+        guard Onboarding.done else { return }
+        if MouseEngine.shared.config.enabled, !MouseEngine.shared.isRunning, PermissionAccess.axTrusted() {
             startMouse()   // izin sonradan verildi: olay yakalayıcıyı da başlat
         }
-        if Onboarding.done, !switcher.isRunning, permTimer == nil, AXIsProcessTrusted() {
-            switcher.start()
-            applyExtraNative()
-        }
-        if Onboarding.done, permTimer == nil { OptionZoomController.shared.ensureTaps() }
-        guard switcher.isRunning else { return }
+        gate.guardTick()
+        if !gate.isPolling { OptionZoomController.shared.ensureTaps() }
+        guard sharedTapOn else { return }
         let on = SecureInput.isOn
         guard on != secureActive else { return }
         secureActive = on

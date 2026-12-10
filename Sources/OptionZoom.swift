@@ -304,6 +304,19 @@ final class ZoomTapControl: @unchecked Sendable {
         apply()
     }
 
+    /// Özellik kapandı: yakalayıcı bırakılır (kapalı özellik hiçbir yakalayıcı tutmaz)
+    func detach() {
+        lock.lock()
+        if enabled { endGesture() }
+        handle?.setEnabled(false)
+        let h = handle
+        handle = nil
+        enabled = false
+        watchGeneration += 1
+        lock.unlock()
+        _ = h   // kilit dışında bırakılır
+    }
+
     /// Özellik açıldı / kapandı, Chrome açıldı / kapandı (ana iş parçacığı). Tuş durumu da yeniden okunur.
     func setFeature(_ on: Bool, chrome: Bool) {
         lock.lock(); defer { lock.unlock() }
@@ -360,6 +373,11 @@ enum SystemZoomTaps {
         let port: CFMachPort
         init(_ p: CFMachPort) { port = p }
         func setEnabled(_ on: Bool) { CGEvent.tapEnable(tap: port, enable: on) }
+        /// Özellik kapanınca bırakılır: yakalayıcı kalkar, iş parçacığının döngüsü kendiliğinden biter
+        deinit {
+            CGEvent.tapEnable(tap: port, enable: false)
+            CFMachPortInvalidate(port)
+        }
     }
 
     /// Kaldırılınca yakalayıcıyı da kaldırır
@@ -386,7 +404,7 @@ enum SystemZoomTaps {
     }
 
     static func makeScroll() -> ZoomTapHandle? {
-        guard AXIsProcessTrusted(),
+        guard PermissionAccess.axTrusted(),
               let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                         eventsOfInterest: CGEventMask(1) << CGEventType.scrollWheel.rawValue,
                                         callback: zoomScrollCallback, userInfo: nil) else { return nil }
@@ -397,7 +415,7 @@ enum SystemZoomTaps {
 
     /// Yalnız dinleyen, yalnız değiştirici tuş olayları (Switcher'ın yakalayıcısı yokken)
     static func makeFlags() -> AnyObject? {
-        guard AXIsProcessTrusted(),
+        guard PermissionAccess.axTrusted(),
               let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
                                         eventsOfInterest: CGEventMask(1) << CGEventType.flagsChanged.rawValue,
                                         callback: zoomFlagsCallback, userInfo: nil) else { return nil }
@@ -480,9 +498,12 @@ let zoomFlagsCallback: CGEventTapCallBack = { _, type, event, _ in
         refresh()
     }
 
+    /// Chrome yakalayıcıları yalnız özellik açıkken ve kurulum bittikten sonra (öncesinde izin okunmaz, yakalayıcı yok)
+    static var active: Bool { FeatureID.optionZoom.isOn && Onboarding.done }
+
     /// Özellik açıldı / kapandı, Chrome açıldı / kapandı
     func refresh() {
-        let on = FeatureID.optionZoom.isOn
+        let on = Self.active
         let pids = Set(NSWorkspace.shared.runningApplications
             .filter { OptionZoomDecision.chromeIDs.contains($0.bundleIdentifier ?? "") }.map(\.processIdentifier))
         OptionZoom.state.withLock { $0.on = on; $0.chromePIDs = pids }
@@ -504,8 +525,9 @@ let zoomFlagsCallback: CGEventTapCallBack = { _, type, event, _ in
 
     /// Ucuz: eksik yakalayıcıyı kurar, gereksizini kaldırır (bekçi her turda çağırır)
     func ensureTaps() {
-        let on = FeatureID.optionZoom.isOn
+        let on = Self.active
         if on, !OptionZoom.control.hasHandle, let h = Self.makeScrollTap() { OptionZoom.control.attach(h) }
+        if !on, OptionZoom.control.hasHandle { OptionZoom.control.detach() }
         let needFlags = on && !Self.switcherRunning()
         if needFlags, flagsTap == nil { flagsTap = Self.makeFlagsTap() }
         if !needFlags, flagsTap != nil { flagsTap = nil }

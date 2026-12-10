@@ -33,6 +33,7 @@ Missing adds the things people usually install a separate app for: a ⌘Tab that
 - [The menu bar panel](#the-menu-bar-panel)
 - [Switch off what you do not use](#switch-off-what-you-do-not-use)
 - [Shortcuts](#shortcuts)
+- [Move your settings to another Mac](#move-your-settings-to-another-mac)
 - [Permissions and privacy](#permissions-and-privacy)
 - [Install and update](#install-and-update)
 - [Build from source](#build-from-source)
@@ -110,8 +111,9 @@ The ⌘⇧5 palette can also capture or record just one window. Window captures 
 - The input the Mac is plugged into is tagged **This Mac**. When the display shows another input but stays connected (often over HDMI), **Switch back** appears.
 - **Treat as off while on another input** (per display, under its inputs in Settings, off at first): when you switch that display to another input from the menu bar, the Mac treats it as unplugged a couple of seconds later, so the pointer cannot wander onto it and its windows move to your other displays. The panel lists it as **Treated as off** with **Bring back**; that, or choosing the Mac's own input, turns the display back on and switches it to the Mac.
 - It does this straight away only when Missing can tell you still have a screen you can see: the Mac's own display is open, another display shows this Mac, or you confirmed that display before. Otherwise a 15-second prompt, **Monitor A is treated as off**, appears on your other displays: **Keep** keeps it off and that display is not asked about again; **Undo**, or no answer, brings it back. If no other display would stay on, nothing is turned off and the panel shows **Not treated as off** for a few seconds. Missing gives displays back when it quits, at its next launch, when your other display goes away, and when you turn the switch or the feature off.
+- A display treated as off also comes back by itself within a few seconds when you switch the monitor back to this Mac with its own buttons, as long as the monitor still answers the Mac. A display that does not come back is retried, and if Missing quits unexpectedly a small guard process turns it back on.
 
-Limits: the display has to support DDC/CI, and some ignore the commands. Once a display switches away, the Mac usually can no longer talk to it; come back with the display's own button or from the other device. For the same reason **Bring back** may still need the display's own input button, and Treat as off only knows about switches made from Missing, not with the display's buttons. Two displays of the same model can't be told apart, so neither is treated as off; you can still switch their inputs. Apple silicon only, and not through DisplayLink docks.
+Limits: the display has to support DDC/CI, and some ignore the commands. Once a display switches away, the Mac usually can no longer talk to it; come back with the display's own button or from the other device. For the same reason **Bring back** may still need the display's own input button, and a switch made with the display's buttons is only noticed if the display still answers the Mac. Two displays of the same model can't be told apart, so neither is treated as off; you can still switch their inputs. Apple silicon only, and not through DisplayLink docks.
 
 ## Files
 
@@ -236,7 +238,7 @@ A preview beside the settings shows the panel as you change it.
 
 <div align="center"><img src="docs/images/en/features.gif" alt="Animation: Settings › Features. Turning off Files window, Mouse, Keep awake and Cleanup removes their pages from the sidebar; then typing sound in the search field lists the matching settings" width="820"></div>
 
-**Settings › Features** lists every feature with its own switch, grouped like the sidebar: Windows, Sound, Screen, Files, Finder & Dock, Mouse and System. A feature you turn off disappears from the sidebar, the menu bar panel, the Shortcuts page and the Permissions page; it asks for no permission and does not run. Turn it back on and its settings are as you left them. A feature that builds on another one goes off and comes back with it: the Files tab switcher, Files instead of Finder, Finder in the Dock and B-roll video with the Files window; grouped view, always find windows and browser profiles with the window switchers; volume keys for display audio with External displays.
+**Settings › Features** lists every feature with its own switch, grouped like the sidebar: Windows, Sound, Screen, Files, Finder & Dock, Mouse and System. A feature you turn off disappears from the sidebar, the menu bar panel, the Shortcuts page and the Permissions page; it asks for no permission and does not run. Turn it back on and its settings are as you left them. The **ⓘ** button beside each feature explains what it does, its shortcut and what it needs. A feature that builds on another one goes off and comes back with it: the Files tab switcher, Files instead of Finder, Finder in the Dock and B-roll video with the Files window; grouped view, always find windows and browser profiles with the window switchers; volume keys for display audio with External displays.
 
 The **search field** at the top of the sidebar finds features and settings by name.
 
@@ -259,11 +261,17 @@ The **search field** at the top of the sidebar finds features and settings by na
 
 <div align="center"><img src="docs/images/en/shortcuts.png" alt="Settings › Shortcuts: the window switcher group with its animated demo and one row per key" width="820"></div>
 
-**Settings › Shortcuts** lists every shortcut of the features you have on, grouped by feature, with a short animation for the main ones.
+**Settings › Shortcuts** lists every shortcut of the features you have on, grouped by feature, with a short animation for the main ones. Right-click a row to **Change Shortcut…**, **Turn Off Shortcut** or **Restore Default Shortcut**. The capture keys, split screen, file search, keep awake and the Files tab switcher take any combination with ⌘ or ⌃; ⌘Tab and ⌥Tab can only be turned off; the sound output shortcut is ⌘⇧ or ⌘⇪. Keys used by macOS or by another Missing shortcut are refused. When Missing's shortcut moves or is turned off, macOS's own one (⌘⇧3, ⌘<, Spotlight's ⌘Space) works again.
+
+## Move your settings to another Mac
+
+**Settings › Transfer Settings › Export…** writes every setting to one file, `Missing Settings.missingsettings`. On the other Mac, **Import…** checks the file, asks once, applies it and reopens Missing; **Undo** goes back for 24 hours. Your home folder path is not written to the file (paths are stored as `~/…`); device, disk and folder names are. Open tabs, history, displays treated as off, launch at login and granted permissions stay on each Mac, and on a new Mac you pick your monitors' **This Mac** input again. The first page of setup can import such a file too.
 
 ## Permissions and privacy
 
-On first launch Missing asks which features you want and only requests the permissions those need. **Settings › Permissions** shows the ones your features use:
+<div align="center"><img src="docs/images/en/setup.png" alt="First-run setup: Welcome to Missing, the Windows and Sound features listed one by one with switches, the ⌘Tab switcher, Split screen, Audio device shortcut and Equalizer chosen, yellow marks on the ones that need Accessibility, an info button beside each, Import a settings file… and Continue" width="420"></div>
+
+On first launch every feature is listed on its own, off until you choose it; a yellow mark shows the ones that need Accessibility, and the **ⓘ** button tells you exactly what each one needs. Missing then asks only for what your choices need, and a feature that is off asks for nothing: with no feature that needs Accessibility turned on, Missing never asks for it and installs no keyboard listener. Updating keeps your features as they were and asks nothing new. **Settings › General › Setup** runs the choice again. **Settings › Permissions** shows the permissions your features use:
 
 - **Accessibility:** for the shortcuts, the volume keys, ⌥ + wheel zoom, and for switching, closing and placing windows.
 - **Screen Recording:** for window previews, screenshots and recording.

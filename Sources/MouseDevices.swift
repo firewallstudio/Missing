@@ -164,7 +164,6 @@ struct PointerOriginal: Codable {
     private var applied: [String: (mode: PointerMode, disable: Bool, accel: Double, speed: Double)] = [:]
     /// Değiştirilen cihazların orijinal değerleri (cihaz anahtarına göre)
     private var originals: [String: PointerOriginal] = MousePointer.loadOriginals()
-    private var guardProcess: Process?
 
     nonisolated static var restoreFile: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -276,18 +275,12 @@ struct PointerOriginal: Codable {
         applied.removeAll()
         originals.removeAll()
         saveOriginals()
-        guardProcess?.terminate(); guardProcess = nil
+        MissingGuard.release(.mouse)     // kapalı sayılan ekran yoksa bekçi durur
     }
 
     /// Missing çökerse imleç ayarlarını geri alacak bekçi süreç
     private func startGuard() {
-        guard guardProcess?.isRunning != true, let exe = Bundle.main.executablePath else { return }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: exe)
-        p.arguments = ["--mouse-guard", "\(getpid())"]
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        do { try p.run(); guardProcess = p } catch { guardProcess = nil }
+        MissingGuard.need(.mouse)
     }
 
     /// Açılışta: önceki çalışma kapanmadan çöktüyse (bekçi de yoksa) bekleyen geri alma işini yap
@@ -310,15 +303,89 @@ struct PointerOriginal: Codable {
 
     /// `Missing --mouse-guard <pid>`: ana süreç bitene kadar bekle, sonra kalan imleç ayarlarını geri al
     nonisolated static func runGuard(parent: pid_t) -> Never {
-        let kq = kqueue()
-        var ev = kevent(ident: UInt(parent), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT),
-                        fflags: NOTE_EXIT, data: 0, udata: nil)
-        if kevent(kq, &ev, 1, nil, 0, nil) == 0 {
-            var out = kevent()
-            _ = kevent(kq, nil, 0, &out, 1, nil)   // ana süreç çıkana kadar bekler
-        }
+        GuardWait.untilExit(parent, GuardWait.system)       // ana süreç gerçekten bitene kadar döner
         restoreLeftovers()
+        // Kapalı sayılan ekranlar: kayıtta ne varsa geri aç (kayıt yoksa hiçbir ekran çağrısı yapılmaz;
+        // düzgün çıkışta uygulama zaten açıp kaydı silmiştir, zaten bağlı olan ekran atlanır)
+        Monitors.releaseParked(environment: .system, defaults: .standard)
         exit(0)
+    }
+}
+
+// GUARDWAIT-BEGIN
+/// Bekçinin beklemesi: ana süreç gerçekten bitmeden geri dönmez. kqueue yoksa ya da bekleme beklenmedik biçimde
+/// biterse (EINTR dışında hata) 0,5 sn'lik yoklamaya düşer; her uyanışta `kill(pid, 0)` ile süreç hâlâ var mı bakılır.
+enum GuardWait {
+    struct Calls {
+        /// kqueue tanıtıcısı (-1: yok)
+        var makeQueue: () -> Int32
+        /// Ana sürecin çıkışını izlemeye al (başarılıysa true)
+        var watch: (Int32, pid_t) -> Bool
+        /// Olay gelene kadar bekle: (sonuç, errno)
+        var wait: (Int32) -> (Int32, Int32)
+        /// Süreç hâlâ var mı (ESRCH: yok; EPERM: var)
+        var alive: (pid_t) -> Bool
+        var sleep: (TimeInterval) -> Void
+        var close: (Int32) -> Void
+    }
+
+    static let pollInterval: TimeInterval = 0.5
+
+    static func untilExit(_ parent: pid_t, _ c: Calls) {
+        let kq = c.makeQueue()
+        defer { if kq >= 0 { c.close(kq) } }
+        var watching = kq >= 0 && c.watch(kq, parent)
+        while c.alive(parent) {
+            guard watching else { c.sleep(pollInterval); continue }
+            let (r, err) = c.wait(kq)
+            if r == -1 && err == EINTR { continue }      // sinyal: yeniden bekle
+            // Hata, ya da olay geldi (tek seferlik izleme tükendi): süreç hâlâ varsa bundan sonra yoklanır
+            watching = false
+        }
+    }
+
+    static var system: Calls {
+        Calls(
+            makeQueue: { kqueue() },
+            watch: { kq, pid in
+                var ev = kevent(ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT),
+                                fflags: NOTE_EXIT, data: 0, udata: nil)
+                return kevent(kq, &ev, 1, nil, 0, nil) == 0
+            },
+            wait: { kq in
+                var out = kevent()
+                let r = kevent(kq, nil, 0, &out, 1, nil)
+                return (r, r == -1 ? errno : 0)
+            },
+            alive: { pid in kill(pid, 0) == 0 || errno == EPERM },
+            sleep: { usleep(useconds_t($0 * 1_000_000)) },
+            close: { _ = Darwin.close($0) })
+    }
+}
+// GUARDWAIT-END
+
+/// Missing çökerse geri alma yapan tek bekçi süreç (`--mouse-guard <pid>`): fare ayarları ve kapalı sayılan ekranlar
+/// aynı süreci paylaşır; kullanan kalmayınca durdurulur. Ana süreç yaşarken bekçi hiçbir şey yapmaz.
+@MainActor enum MissingGuard {
+    enum User: Hashable { case mouse, displays }
+    private static var process: Process?
+    private static var users: Set<User> = []
+
+    static func need(_ u: User) {
+        users.insert(u)
+        guard process?.isRunning != true, let exe = Bundle.main.executablePath else { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: exe)
+        p.arguments = ["--mouse-guard", "\(getpid())"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run(); process = p } catch { process = nil }
+    }
+
+    static func release(_ u: User) {
+        users.remove(u)
+        guard users.isEmpty else { return }
+        process?.terminate(); process = nil
     }
 }
 

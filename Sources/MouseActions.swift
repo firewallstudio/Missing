@@ -42,7 +42,11 @@ enum MouseActions {
 
     // MARK: Çalıştır
 
+    /// Ekran çekimi eylemleri: Ekran çekimi özelliği kapalıyken hiçbir şey yapmaz (izin de sorulmaz)
+    static let captureKinds: Set<MouseActionKind> = [.screenshot, .screenshotArea, .record, .scrollingCapture]
+
     @MainActor static func perform(_ a: MouseAction, pid: pid_t) {
+        if captureKinds.contains(a.kind), !FeatureID.capture.isOn { return }
         let cmd = CGEventFlags.maskCommand
         switch a.kind {
         case .none: break

@@ -51,14 +51,22 @@ var gDisabledNativeHotkeys = Set<Int32>()
 /// 28 ⌘⇧3, 30 ⌘⇧4, 184 ⌘⇧5, 181 ⌘⇧6, 64 Spotlight (⌘Space).
 func setNativeHotkeys(_ ids: [Int32], enabled: Bool) {
     for id in ids {
-        _ = fHotKey?(id, enabled)
+        callNativeHotkey(id, enabled)
         if enabled { gDisabledNativeHotkeys.remove(id) } else { gDisabledNativeHotkeys.insert(id) }
     }
 }
 
 func restoreNativeHotkeys() {
-    for id in gDisabledNativeHotkeys { _ = fHotKey?(id, true) }
+    for id in gDisabledNativeHotkeys { callNativeHotkey(id, true) }
     gDisabledNativeHotkeys.removeAll()
+}
+
+/// Denemelerde sahte çağrı: macOS'un kısayolları hiç değişmez
+nonisolated(unsafe) var gNativeHotkeyOverride: ((Int32, Bool) -> Void)?
+
+private func callNativeHotkey(_ id: Int32, _ enabled: Bool) {
+    if let f = gNativeHotkeyOverride { f(id, enabled); return }
+    _ = fHotKey?(id, enabled)
 }
 
 func setNativeCommandTab(_ enabled: Bool) {
@@ -662,12 +670,14 @@ enum Thumbs {
 
 /// Ana iş parçacığında olayı işler (ses kısayolu, Finder arama, ekstra tuşlar, ⌘Tab). true: olay yutulur
 @MainActor private func handleTapEvent(_ type: CGEventType, _ code: Int64, _ flags: CGEventFlags, _ event: CGEvent) -> Bool {
+    // Kısayollar sayfasında yeni kısayol kaydedilirken tuşlar olduğu gibi kaydediciye gider
+    if ShortcutBindings.isRecording, type == .keyDown || type == .keyUp || type == .flagsChanged { return false }
     gAudioKeys?.handle(type, code, flags)              // ses kısayolu (hiçbir tuşu yutmaz)
     // Finder'ın arama kutusunun altındaki liste açıkken ↓↑↩ listeye
     if type == .keyDown, gFinderSearch?.handleKey(code, flags) == true { return true }
     if gExtraKeys?.handle(type, code, flags, event) == true { return true }   // ⌘⇧3/4/5/6, ⌘<
     if gSwitcher?.isActive != true, FinderMouseNav.handle(type, event) { return true }   // fare 4/5: Finder'da geri/ileri
-    return gSwitcher?.handle(type, code, flags) ?? false
+    return gSwitcher?.handle(type, code, flags, event: event) ?? false
 }
 
 /// Yakalayıcı ile ana iş parçacığı arasındaki tek bir olayın durumu
@@ -693,6 +703,31 @@ private final class TapJob: @unchecked Sendable {
         state = .abandoned
         return true
     }
+}
+
+/// Yakalayıcı iş parçacığının çalışma döngüsü: stop() onu durdurur; iş parçacığı döngüsünü kaydetmeden önce
+/// stop() gelirse iş parçacığı hiç çalışmaya başlamaz
+final class TapThreadLoop: @unchecked Sendable {
+    private let lock = NSLock()
+    private var loop: CFRunLoop?
+    private var stopped = false
+
+    /// İş parçacığından: false dönerse durdurulmuş, çalışma
+    func attach(_ rl: CFRunLoop) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !stopped else { return false }
+        loop = rl
+        return true
+    }
+
+    func stop() {
+        lock.lock(); defer { lock.unlock() }
+        stopped = true
+        if let loop { CFRunLoopStop(loop); CFRunLoopWakeUp(loop) }
+        loop = nil
+    }
+
+    var isStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
 }
 
 /// Yakalayıcının kendisi (devre dışı kalırsa yakalayıcı iş parçacığından geri açılır)
@@ -758,6 +793,8 @@ let perfLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.firewallstu
     private var beganAt = Date()
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
+    private var observingBindings = false
+    private var tapLoop: TapThreadLoop?
     private var items: [Item] = []
     /// Filtre uygulanmadan önceki tüm pencereler (panel açıkken uygulama değiştirmek için)
     private var allItems: [Item] = []
@@ -840,8 +877,12 @@ let perfLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.firewallstu
         gSwitcherTap = t
         let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, t, 0)
         source = src
+        let loop = TapThreadLoop()
+        tapLoop = loop
         // Yakalayıcı kendi iş parçacığında: ana iş parçacığı meşgulken klavye ve fare olayları beklemez
         let thread = Thread {
+            // stop() iş parçacığı başlamadan geldiyse hiç çalışmadan biter
+            guard loop.attach(CFRunLoopGetCurrent()) else { return }
             CFRunLoopAddSource(CFRunLoopGetCurrent(), src, .commonModes)
             CGEvent.tapEnable(tap: t, enable: true)
             CFRunLoopRun()
@@ -850,6 +891,17 @@ let perfLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.firewallstu
         thread.qualityOfService = .userInteractive
         thread.start()
         applyNative()
+        // ⌘Tab sağ tıkla kapandı / açıldı: macOS'un ⌘Tab'ı hemen ona göre (güvenli girişteyken macOS'unki açık kalır).
+        // Bir kez kurulur (stop / start tekrarlansa da); applyNative yakalayıcı yokken hiçbir şey yapmaz.
+        if !observingBindings {
+            observingBindings = true
+            NotificationCenter.default.addObserver(forName: ShortcutBindings.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !Switcher.nativeCmdTabOn else { return }
+                    self.applyNative()
+                }
+            }
+        }
         ui.prewarm()   // ilk ⌘Tab'da gecikme olmasın
         Switcher.refreshRegistry(force: true)
     }
@@ -874,8 +926,20 @@ let perfLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.firewallstu
         setNativeCommandTab(!Profile.cmd.enabled)
     }
 
+    /// Yakalayıcıyı tamamen kaldırır: kaynak ve port geçersiz olur, yakalayıcının iş parçacığı kaynağı kalmayınca
+    /// biter; macOS'un ⌘Tab'ı geri gelir. Sonraki start() yeni bir yakalayıcı kurar. İki kez çağırmak zararsız.
     func stop() {
-        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+        if active { end() }
+        if let tap {
+            gSwitcherTap = nil   // geri arama artık bunu yeniden açmaz
+            CGEvent.tapEnable(tap: tap, enable: false)
+            if let source { CFRunLoopSourceInvalidate(source) }
+            CFMachPortInvalidate(tap)
+        }
+        tapLoop?.stop()   // iş parçacığının CFRunLoopRun'ı döner, iş parçacığı biter
+        tapLoop = nil
+        tap = nil
+        source = nil
         setNativeCommandTab(true)
     }
 
@@ -885,7 +949,7 @@ let perfLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.firewallstu
     var isActive: Bool { active }
 
     /// true dönerse tuş olayı yutulur.
-    func handle(_ type: CGEventType, _ key: Int64, _ flags: CGEventFlags) -> Bool {
+    func handle(_ type: CGEventType, _ key: Int64, _ flags: CGEventFlags, event: CGEvent? = nil) -> Bool {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             perfLog.notice("tap disabled (\(type == .tapDisabledByTimeout ? "timeout" : "user input", privacy: .public)), re-enabling")
@@ -914,10 +978,11 @@ let perfLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.firewallstu
                 }
                 return false
             }
-            // Dosyalar öndeyken ⌘": sekme değiştirici (sistemin "sonraki pencere" kısayolundan önce)
-            if !active, flags.contains(.maskCommand), !flags.contains(.maskAlternate), !flags.contains(.maskControl),
-               FilesTabSwitcher.isSwitchKey(key), FilesTabSwitcher.shared.filesInFront {
-                return FilesTabSwitcher.shared.press(back: shift)
+            // Dosyalar öndeyken ⌘" (ya da kullanıcının seçtiği tuşlar): sekme değiştirici (sistemin "sonraki pencere"
+            // kısayolundan önce). Varsayılanda bugünkü gibi yalnız tuş koduna bakılır.
+            if !active, flags.contains(.maskCommand) || flags.contains(.maskControl),
+               let back = FilesTabSwitcher.tapMatch(key, flags, event), FilesTabSwitcher.shared.filesInFront {
+                return FilesTabSwitcher.shared.press(back: back)
             }
             guard active else { return false }
             switch key {
@@ -954,7 +1019,7 @@ let perfLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.firewallstu
 
     private var previewsOn: Bool {
         guard profile.previews, !profile.list, #available(macOS 14.0, *) else { return false }
-        return CGPreflightScreenCaptureAccess()
+        return PermissionAccess.screenTrusted()
     }
 
     /// Tuş yakalayıcının içinde çağrılır: sadece Tab'ı yutar ve oturumu başlatır. Asıl iş (pencere listesi,

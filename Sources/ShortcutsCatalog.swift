@@ -36,6 +36,12 @@ struct ShortcutEntry: Identifiable {
     var motion: ShortcutMotion = .none
     /// Varsa satır öne çıkar, tıklayınca tam sahne oynar
     var demo: ShortcutDemo? = nil
+    /// Sağ tıkla değiştirilebilen ya da kapatılabilen genel kısayol (nil: sabit)
+    var binding: ShortcutID? = nil
+    /// Kısayol kapalı: satır soluk ve "Kapalı" etiketli kalır, sağ tıkla yeniden açılır
+    var off = false
+    /// Tuşları başka bir kısayola verilmiş: satır soluk, "Kullanımda: …" etiketli; hiçbir şey tetiklemez
+    var blockedBy: ShortcutID? = nil
 
     init(_ id: String, _ keys: [String], _ title: String, _ detail: String = "", _ motion: ShortcutMotion = .none) {
         self.id = id
@@ -52,6 +58,9 @@ struct ShortcutEntry: Identifiable {
         detail = d.detail
         self.motion = motion
         demo = d
+        binding = d.binding
+        off = d.binding.map(ShortcutBindings.isOff) ?? false
+        blockedBy = off ? nil : d.binding.flatMap(ShortcutBindings.blockedBy)
     }
 }
 
@@ -70,7 +79,7 @@ enum ShortcutKeys {
         return KeyNames.character(for: ansi ? 50 : 10) ?? (ansi ? "`" : "\"")
     }
 
-    /// ⌘⇧ ya da ⌘⇪ (Ayarlar › Ses)
+    /// ⌘⇧ ya da ⌘⇪ (Ayarlar › Ses ya da Kısayollar sayfasında sağ tık)
     static var audio: [String] {
         DeviceStore.shared.hotkeyChoice == .cmdCaps ? ["⌘", "⇪"] : ["⌘", "⇧"]
     }
@@ -85,7 +94,8 @@ enum ShortcutCatalog {
             if !e.isEmpty { out.append(ShortcutGroup(id: id, title: title, icon: icon, entries: e)) }
         }
         func when(_ c: Bool, _ e: @autoclosure () -> ShortcutEntry) -> ShortcutEntry? { c ? e() : nil }
-        func demo(_ d: ShortcutDemo, _ m: ShortcutMotion = .none) -> ShortcutEntry? { d.enabled ? ShortcutEntry(demo: d, m) : nil }
+        // Kapalı kısayol özelliği açıksa listede kalır (soluk); özelliği kapalıysa hiç görünmez
+        func demo(_ d: ShortcutDemo, _ m: ShortcutMotion = .none) -> ShortcutEntry? { d.visible ? ShortcutEntry(demo: d, m) : nil }
 
         // ⌘Tab / ⌥Tab
         let anyProfile = Profile.allCases.contains(where: \.enabled)
@@ -138,7 +148,7 @@ enum ShortcutCatalog {
                 when(c.areaKey, ShortcutEntry("cap.esc", ["Esc"], L("Seçimden vazgeç"), "", .shrink("xmark"))),
                 demo(.record, .pulse("record.circle")),
                 when(c.videoKey, ShortcutEntry("cap.palette", ["1…7"], L("Paletten seç"), L("⌘⇧5 paleti açıkken: 1 monitör, 2 alan, 3 kaydırmalı, 4 monitör kaydı, 5 alan kaydı, 6 pencere, 7 pencere kaydı."), .cycle)),
-                when(c.videoKey, ShortcutEntry("cap.stop", ["⌘", "⇧", "5"], L("Kaydı durdur"), L("Kayıt sürerken tekrar basınca kayıt biter ve kaydedilir."), .pop("stop.circle.fill"))),
+                when(c.videoKey, ShortcutEntry("cap.stop", ShortcutBindings.caps(.video), L("Kaydı durdur"), L("Kayıt sürerken tekrar basınca kayıt biter ve kaydedilir."), .pop("stop.circle.fill"))),
                 demo(.scroll, .slide("arrow.down", 0, 1)),
                 when(c.scrollKey, ShortcutEntry("cap.scrollEsc", ["Esc"], L("Kaydırmayı bitir"), L("Kaydırmalı çekim o ana kadar kaydırılan kısımla biter."), .shrink("xmark"))),
             ])
@@ -188,11 +198,10 @@ enum ShortcutCatalog {
 
         // Dosyalar
         if FilesSettings.enabled {
-            let tabs = FilesSettings.tabSwitcherEnabled
-            let g = ShortcutKeys.grave
+            let tabsBack = FilesSettings.tabSwitcherEnabled ? ShortcutBindings.filesTabsBackCaps : nil
             add("files.tabs", L("Dosyalar: sekmeler ve gezinme"), "folder.fill", [
                 demo(.filesTabs, .cycle),
-                when(tabs, ShortcutEntry("ft.back", ["⌘", "⇧", g], L("Önceki sekmeyi seç"), L("Sekme değiştirici açıkken ←→ gezer, ↩ geçer, Esc vazgeçer."), .slide("chevron.left", -1, 0))),
+                tabsBack.map { ShortcutEntry("ft.back", $0, L("Önceki sekmeyi seç"), L("Sekme değiştirici açıkken ←→ gezer, ↩ geçer, Esc vazgeçer."), .slide("chevron.left", -1, 0)) },
                 ShortcutEntry("ft.new", ["⌘", "T"], L("Yeni sekme"), "", .pop("plus.square.on.square")),
                 ShortcutEntry("ft.win", ["⌘", "N"], L("Yeni pencere"), "", .pop("macwindow.badge.plus")),
                 ShortcutEntry("ft.close", ["⌘", "W"], L("Sekmeyi kapat"), "", .shrink("xmark.square")),
@@ -215,7 +224,7 @@ enum ShortcutCatalog {
                 ShortcutEntry("ft.icloud", ["⇧", "⌘", "I"], "iCloud Drive", "", .pop("icloud")),
                 ShortcutEntry("ft.goto", ["⇧", "⌘", "G"], L("Klasöre git…"), "", .pop("arrow.right.circle")),
                 ShortcutEntry("ft.find", ["⌘", "F"], L("Bul"), L("Bu klasörde ada göre süzer."), .pulse("magnifyingglass")),
-                when(FileSearchSettings.enabled, ShortcutEntry("ft.search", ["⌘", "Space"], L("Bu klasörde dosya ara"), L("Dosya ara çubuğu bu klasörde açılır; Tab bütün Mac'te arar."), .pulse("magnifyingglass"))),
+                when(ShortcutBindings.isActive(.fileSearch), ShortcutEntry("ft.search", ShortcutBindings.caps(.fileSearch), L("Bu klasörde dosya ara"), L("Dosya ara çubuğu bu klasörde açılır; Tab bütün Mac'te arar."), .pulse("magnifyingglass"))),
                 ShortcutEntry("ft.path", ["⌘", "L"], L("Yolu düzenle"), "", .pulse("character.cursor.ibeam")),
             ])
             add("files.edit", L("Dosyalar: seçim ve düzen"), "doc.on.doc", [

@@ -12,23 +12,32 @@ enum ShortcutDemo: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     var keys: [String] {
+        if let b = binding { return ShortcutBindings.caps(b) }   // kullanıcının seçtiği tuşlar
         switch self {
-        case .switcher: return ["⌘", "Tab"]
-        case .preview: return ["⌥", "Tab"]
-        case .audio: return ShortcutKeys.audio
-        case .shot: return ["⌘", "⇧", "3"]
-        case .area: return ["⌘", "⇧", "4"]
-        case .record: return ["⌘", "⇧", "5"]
-        case .scroll: return ["⌘", "⇧", "6"]
-        case .tile: return ["⌘", "<"]
-        case .search: return ["⌘", "Space"]
-        case .awake: return ["⌘", "⇧", "<"]
         case .panelClose: return ["W"]
         case .snap: return ["sf:hand.draw"]
-        case .filesTabs: return ["⌘", ShortcutKeys.grave]
         case .filesPreview: return ["Space"]
         case .markup: return ["sf:pencil.tip.crop.circle"]
         case .videoCut: return ["S", "/", "⌘", "B"]
+        default: return []
+        }
+    }
+
+    /// Sağ tıkla değiştirilebilen ya da kapatılabilen genel kısayolu
+    var binding: ShortcutID? {
+        switch self {
+        case .switcher: return .cmdTab
+        case .preview: return .optTab
+        case .audio: return .audio
+        case .shot: return .screen
+        case .area: return .area
+        case .record: return .video
+        case .scroll: return .scroll
+        case .tile: return .tile
+        case .search: return .fileSearch
+        case .awake: return .keepAwake
+        case .filesTabs: return .filesTabs
+        case .panelClose, .snap, .filesPreview, .markup, .videoCut: return nil
         }
     }
 
@@ -77,55 +86,62 @@ enum ShortcutDemo: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Bu kısayolun özelliği açık mı
-    var enabled: Bool {
+    /// Satır listede mi: özelliği açık (kısayolu kapalı olsa da; o zaman soluk görünür)
+    var visible: Bool {
         switch self {
-        case .switcher: return Profile.cmd.enabled
-        case .preview: return Profile.opt.enabled
-        case .audio: return DeviceStore.shared.hotkeyEnabled
-        case .shot: return CaptureSettings.enabled && CaptureSettings.screenKey
-        case .area: return CaptureSettings.enabled && CaptureSettings.areaKey
-        case .record: return CaptureSettings.enabled && CaptureSettings.videoKey
-        case .scroll: return CaptureSettings.enabled && CaptureSettings.scrollKey
+        case .switcher, .preview, .panelClose: return Profile.allCases.contains(where: \.enabled)
+        case .audio: return true   // grup ses kısayolu ya da monitör ses tuşları açıkken görünür
+        case .shot, .area, .record, .scroll: return CaptureSettings.enabled
         case .tile: return TileSettings.enabled
         case .search: return FileSearchSettings.enabled
-        case .awake: return KeepAwakeSettings.enabled && KeepAwakeSettings.key
-        case .panelClose: return Profile.allCases.contains(where: \.enabled)
+        case .awake: return KeepAwakeSettings.enabled
         case .snap: return SnapBarSettings.enabled
-        case .filesTabs: return FilesSettings.enabled && FilesSettings.tabSwitcherEnabled
-        case .filesPreview, .markup, .videoCut: return FilesSettings.enabled
+        case .filesTabs, .filesPreview, .markup, .videoCut: return FilesSettings.enabled
         }
     }
+
+    /// Bu kısayol şu an çalışıyor mu (özelliği açık ve kısayolu kapalı değil)
+    var enabled: Bool { visible && !(binding.map { ShortcutBindings.isOff($0) || ShortcutBindings.blockedBy($0) != nil } ?? false) }
 }
 
 struct ShortcutsPage: View {
+    /// Ayarlar'ın modeli: kısayol açılıp kapanınca çalışan parçalar ona göre (nil olabilir; o zaman bildirimle)
+    var model: SettingsModel? = nil
     /// Kullanıcının açtığı sahne; hiç seçmediyse ilk öne çıkan kısayolunki açık
     @State private var chosen: ShortcutDemo?
     @State private var touched = false
     /// Sayfanın genişliği (Ayarlar'ın içerik alanı ~537 pt)
     @State private var width: CGFloat = 537
+    @StateObject private var recorder = ShortcutRecorder()
+    @ObservedObject private var bindings = ShortcutBindings.observer
     static let gap: CGFloat = 6
 
     var body: some View {
         let groups = ShortcutCatalog.groups()
-        let first = groups.lazy.flatMap(\.entries).compactMap(\.demo).first
+        let first = groups.lazy.flatMap(\.entries).filter { !$0.off }.compactMap(\.demo).first
         let open = touched ? chosen : first
         VStack(alignment: .leading, spacing: 20) {
             ForEach(groups) { g in group(g, open: open) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear {
+            let m = model
+            recorder.onDone = { id, k in ShortcutBindings.assign(k, to: id, model: m) }
+        }
+        .onDisappear { recorder.stop() }
         .background(GeometryReader { g in Color.clear.preference(key: ShortcutsWidthKey.self, value: g.size.width) })
         .onPreferenceChange(ShortcutsWidthKey.self) { w in if w > 0, abs(w - width) > 0.5 { width = w } }
     }
 
     /// Satırları dizer: iki sütuna sığmayan satır bütün genişliği alır (başlık hiç kesilmez).
     /// Sığanlar ikişer ikişer; araya geniş satır girerse yalnız kalan dar satır sonrakini bekler.
-    static func lines(_ entries: [ShortcutEntry], width: CGFloat) -> [[ShortcutEntry]] {
+    /// Kaydedilen satır (wide) her zaman bütün genişliği alır: itiraz metni sığsın.
+    static func lines(_ entries: [ShortcutEntry], width: CGFloat, wide: ShortcutID? = nil) -> [[ShortcutEntry]] {
         let col = (width - gap) / 2
         var out: [[ShortcutEntry]] = []
         var pending: ShortcutEntry?
         for e in entries {
-            if ShortcutRowMetrics.idealWidth(e) > col {
+            if ShortcutRowMetrics.idealWidth(e) > col || (wide != nil && e.binding == wide) {
                 out.append([e])
             } else if let p = pending {
                 out.append([p, e])
@@ -140,7 +156,7 @@ struct ShortcutsPage: View {
 
     private func group(_ g: ShortcutGroup, open: ShortcutDemo?) -> some View {
         let col = (width - Self.gap) / 2
-        let pairs = Self.lines(g.entries, width: width)
+        let pairs = Self.lines(g.entries, width: width, wide: recorder.target)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 7) {
                 Image(systemName: g.icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(Brand.red)
@@ -152,10 +168,12 @@ struct ShortcutsPage: View {
                 HStack(spacing: 6) {
                     ForEach(pair) { e in
                         ShortcutRow(entry: e, open: e.demo != nil && e.demo == open,
-                                    onTap: e.demo.map { d in { toggle(d, open: open) } })
+                                    onTap: e.demo.map { d in { toggle(d, open: open) } },
+                                    recording: e.binding != nil && recorder.target == e.binding ? recorder.machine : nil,
+                                    onMenu: { perform($0, e.binding) })
                             .frame(maxWidth: .infinity)
                     }
-                    if pair.count == 1, ShortcutRowMetrics.idealWidth(pair[0]) <= col {
+                    if pair.count == 1, ShortcutRowMetrics.idealWidth(pair[0]) <= col, pair[0].binding == nil || pair[0].binding != recorder.target {
                         Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
                     }
                 }
@@ -163,6 +181,29 @@ struct ShortcutsPage: View {
                     stage(d)
                 }
             }
+        }
+    }
+
+    /// Sağ tık menüsünden seçilen
+    private func perform(_ a: ShortcutMenuItem.Action, _ id: ShortcutID?) {
+        guard let id else { return }
+        switch a {
+        case .change:
+            recorder.start(id)
+        case .turnOff:
+            if recorder.target == id { recorder.stop() }
+            ShortcutBindings.setOff(id, true, model: model)
+        case .turnOn:
+            // Tuşları bu arada başka bir kısayola verildiyse açmadan önce yenisi istenir
+            if let other = ShortcutBindings.wouldConflict(for: id) { recorder.start(id, problem: .taken(other)) }
+            else { ShortcutBindings.setOff(id, false, model: model) }
+        case .reset:
+            if let other = ShortcutBindings.wouldConflict(for: id, combo: id.defaultCombo) { recorder.start(id, problem: .taken(other)) }
+            else { ShortcutBindings.setCustom(id, nil) }
+        case .audio(let c):
+            ShortcutBindings.setAudioChoice(c, model: model)
+        case .none, .separator:
+            break
         }
     }
 

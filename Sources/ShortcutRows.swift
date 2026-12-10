@@ -150,10 +150,39 @@ struct ShortcutRowContent: View {
     let entry: ShortcutEntry
     var t: Double? = nil
     var open = false
+    /// Yeni kısayol kaydediliyor: tuşların yerinde basılı değiştiriciler ya da "Yeni kısayola bas"
+    var recording: ShortcutRecorderMachine? = nil
 
     var body: some View {
         let alts = ShortcutTiming.alternatives(entry.keys)
         let u = t.map { ShortcutTiming.local($0, count: alts.count).u }
+        let problem = recording.flatMap { $0.held.isEmpty ? $0.problem : nil }
+        Group {
+            if let problem {
+                // İtiraz metni başlığın yanına sığmazsa başlığın altına iner; hiçbir şey kesilmez
+                ViewThatFits(in: .horizontal) {
+                    line(u: u, inlineProblem: problem)
+                    VStack(alignment: .leading, spacing: 2) {
+                        line(u: u, inlineProblem: nil)
+                        problemText(problem).padding(.leading, 25).padding(.bottom, 5)
+                    }
+                }
+            } else {
+                line(u: u, inlineProblem: nil)
+            }
+        }
+        .opacity((entry.off || entry.blockedBy != nil) && recording == nil ? 0.5 : 1)
+        .padding(.horizontal, 8)
+        .frame(minHeight: 30)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(open ? Brand.red.opacity(0.22) : Color.white.opacity(entry.demo != nil ? 0.07 : 0.035)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(open || recording != nil ? Brand.red.opacity(0.8) : Color.white.opacity(entry.demo != nil ? 0.12 : 0.06), lineWidth: 1))
+    }
+
+
+    /// Satırın tek çizgisi: simge, başlık, tuşlar (ya da kaydedici)
+    private func line(u: Double?, inlineProblem: ShortcutProblem?) -> some View {
         HStack(spacing: 7) {
             ShortcutMotionView(motion: entry.motion, u: u)
             Text(entry.title)
@@ -161,23 +190,68 @@ struct ShortcutRowContent: View {
                 .foregroundStyle(.white.opacity(entry.demo != nil ? 0.95 : 0.8))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .layoutPriority(0)
+                .fixedSize(horizontal: recording != nil, vertical: false)   // kaydederken başlık hiç kesilmez
+                .layoutPriority(recording != nil ? 2 : 0)
             Spacer(minLength: 4)
-            ShortcutKeysView(keys: entry.keys, size: 10, t: t)
-                .layoutPriority(1)
-            if entry.demo != nil {
+            if let r = recording {
+                recorder(r, inlineProblem: inlineProblem).layoutPriority(1)
+            } else {
+                if entry.off { ShortcutOffTag() }
+                else if let b = entry.blockedBy { ShortcutOffTag(text: L("Kullanımda: %@", b.title)) }
+                ShortcutKeysView(keys: entry.keys, size: 10, t: t)
+                    .layoutPriority(1)
+            }
+            if entry.demo != nil && recording == nil {
                 Image(systemName: open ? "chevron.up" : "play.fill")
                     .font(.system(size: 7.5, weight: .bold))
                     .foregroundStyle(open ? Color.white.opacity(0.7) : Brand.red)
                     .frame(width: 10)
             }
         }
-        .padding(.horizontal, 8)
-        .frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .fill(open ? Brand.red.opacity(0.22) : Color.white.opacity(entry.demo != nil ? 0.07 : 0.035)))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .strokeBorder(open ? Brand.red.opacity(0.8) : Color.white.opacity(entry.demo != nil ? 0.12 : 0.06), lineWidth: 1))
+        .frame(minHeight: 30)
+    }
+
+    private func problemText(_ p: ShortcutProblem) -> some View {
+        Text(p.text)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(Brand.red)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Kaydedici: basılı değiştiriciler hemen görünür; itiraz (yanına sığıyorsa) kısa metniyle
+    @ViewBuilder private func recorder(_ r: ShortcutRecorderMachine, inlineProblem: ShortcutProblem?) -> some View {
+        HStack(spacing: 5) {
+            if let p = inlineProblem {
+                problemText(p).lineLimit(1).fixedSize()
+            } else if r.held.isEmpty && r.problem != nil {
+                EmptyView()
+            } else if r.held.isEmpty {
+                Text(L("Yeni kısayola bas"))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)   // dar sütunda küçülür; satırın kendisi taşmaz
+            } else {
+                ShortcutKeysView(keys: r.held.caps, size: 10)
+            }
+            ShortcutCap(key: "Esc", size: 8.5)
+                .opacity(0.6)
+                .help(L("Vazgeç"))
+                .fixedSize()
+        }
+    }
+}
+
+/// Kapalı kısayolun küçük etiketi
+struct ShortcutOffTag: View {
+    var text = L("Kapalı")
+    var body: some View {
+        Text(text)
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.85))
+            .padding(.horizontal, 5).padding(.vertical, 1.5)
+            .background(Capsule().fill(.white.opacity(0.14)))
+            .fixedSize()
     }
 }
 
@@ -199,23 +273,31 @@ enum ShortcutRowMetrics {
             }
         }
         keys += CGFloat(max(0, e.keys.count - 1)) * size * 0.3
+        if e.off || e.blockedBy != nil {
+            keys += ((e.blockedBy.map { L("Kullanımda: %@", $0.title) } ?? L("Kapalı")) as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 9, weight: .semibold)]).width + 10 + 7
+        }
         // kenar boşlukları 8+8, simge 18, aralıklar 7+7(+7), en az 4 boşluk, oynat işareti 10, pay 8
         return 16 + 18 + 7 + ceil(title) + 4 + 7 + keys + (e.demo != nil ? 17 : 0) + 8
     }
 }
 
-/// Fare üstündeyken canlanan satır
+/// Fare üstündeyken canlanan satır; sağ tık (ya da ⌃ tık) kısayolun menüsünü açar
 struct ShortcutRow: View {
     let entry: ShortcutEntry
     var open = false
     var onTap: (() -> Void)? = nil
+    var recording: ShortcutRecorderMachine? = nil
+    /// Sağ tık menüsünden seçilen
+    var onMenu: ((ShortcutMenuItem.Action) -> Void)? = nil
     @State private var hoverSince: Date?
 
     var body: some View {
         let period = ShortcutTiming.slot * Double(max(1, ShortcutTiming.alternatives(entry.keys).count))
         let help = entry.detail.isEmpty ? entry.title : entry.title + "\n" + entry.detail
         Group {
-            if let start = hoverSince, !open {
+            if let recording {
+                ShortcutRowContent(entry: entry, open: open, recording: recording)
+            } else if let start = hoverSince, !open, !entry.off {
                 TimelineView(.animation) { ctx in
                     let e = max(0, ctx.date.timeIntervalSince(start))
                     ShortcutRowContent(entry: entry, t: e.truncatingRemainder(dividingBy: period) / period, open: open)
@@ -227,6 +309,11 @@ struct ShortcutRow: View {
         .contentShape(Rectangle())
         .onHover { hoverSince = $0 ? Date() : nil }
         .onTapGesture { onTap?() }
+        .contextMenu {
+            if let onMenu {
+                ShortcutMenuContent(items: ShortcutMenu.items(for: entry.binding), perform: onMenu)
+            }
+        }
         .help(help)
     }
 }

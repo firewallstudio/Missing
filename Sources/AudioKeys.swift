@@ -6,9 +6,20 @@ import IOKit.hidsystem
 /// Kendi event tap'i yok; pencere değiştiricinin tek tap'i olayları buraya da iletir.
 /// Bu sayede tek izin (Erişilebilirlik) yeterli. Hiçbir tuşu yutmaz.
 final class AudioKeys {
-    var choice: HotkeyChoice = .cmdShift
+    /// Ayarın kendisi (Ayarlar ya da Kısayollar sayfasındaki sağ tık menüsü): her olayda okunur, değişince hemen geçerli
+    var choice: HotkeyChoice {
+        get { settings().choice }
+        set { if settings().choice != newValue { DeviceStore.shared.hotkeyChoice = newValue } }
+    }
     /// Kapalıyken hiçbir şey tetiklenmez
-    var enabled = true
+    var enabled: Bool {
+        get { settings().enabled }
+        set { if settings().enabled != newValue { DeviceStore.shared.hotkeyEnabled = newValue } }
+    }
+    /// Ayarı okur (denemelerde değiştirilir)
+    var settings: () -> (enabled: Bool, choice: HotkeyChoice) = {
+        (DeviceStore.shared.hotkeyEnabled, DeviceStore.shared.hotkeyChoice)
+    }
     /// true ise ⌘⇪ sonrası Caps Lock eski durumuna geri alınır.
     var restoreCapsLock = true
     var onTrigger: (() -> Void)?
@@ -51,7 +62,7 @@ final class AudioKeys {
         if commandDown && !cmd { onCommandReleased?() }
         defer { commandDown = cmd; shiftDown = shift }
 
-        switch choice {
+        switch settings().choice {
         case .cmdShift: handleCmdShift(cmd: cmd, shift: shift, others: others)
         case .cmdCaps:  handleCmdCaps(code: code, flags: flags)
         }

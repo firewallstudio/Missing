@@ -58,6 +58,7 @@ enum SettingsSearch {
         add(SettingsPage.versions.title, SettingsPage.versions.icon, .versions, "versions changelog release notes sürüm geçmiş eski downgrade")
         add(SettingsPage.request.title, SettingsPage.request.icon, .request, "feature request suggestion öneri istek github")
         add(SettingsPage.about.title, SettingsPage.about.icon, .about, "about hakkında missing")
+        add(SettingsPage.transfer.title, SettingsPage.transfer.icon, .transfer, "transfer move export import backup restore new mac settings file ayarları taşı dışa içe aktar yedek yeni mac dosya")
         // Genel
         add("Language · Dil", "globe", .general, card: "Language · Dil", "language dil english türkçe ingilizce turkish")
         add(L("Girişte başlat"), "power", .general, card: L("Başlangıç"), "login start launch giriş başlangıç açılış")

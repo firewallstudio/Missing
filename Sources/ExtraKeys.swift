@@ -1,6 +1,7 @@
 import Cocoa
 
-/// ⌘⇧3 / ⌘⇧4 / ⌘⇧5 / ⌘⇧6 (ekran çekimi), ⌘< (ekran bölme) ve ⌘⇧< (uyanık tut).
+/// ⌘⇧3 / ⌘⇧4 / ⌘⇧5 / ⌘⇧6 (ekran çekimi), ⌘< (ekran bölme), ⌘Space (dosya ara) ve ⌘⇧< (uyanık tut);
+/// tuşları Kısayollar sayfasından değiştirilebilir ya da kapatılabilir (ShortcutBindings).
 ///
 /// Ortak event tap'ten çağrılır. Bizim olan tuşu yutar; macOS'taki karşılığı
 /// `applyNative()` ile kapatılır, uygulama kapanınca geri açılır.
@@ -18,10 +19,6 @@ import Cocoa
     /// keyDown'unu yuttuğumuz tuşların keyUp'ını da yut
     private var swallowedUp = Set<Int64>()
 
-    private static let key3: Int64 = 20, key4: Int64 = 21, key6: Int64 = 22, key5: Int64 = 23
-    private static let keySpace: Int64 = 49
-    private static let keyF: Int64 = 3
-
     func handle(_ type: CGEventType, _ code: Int64, _ flags: CGEventFlags, _ event: CGEvent) -> Bool {
         if type == .keyUp, swallowedUp.contains(code) {
             swallowedUp.remove(code)
@@ -29,30 +26,9 @@ import Cocoa
         }
         guard type == .keyDown else { return false }
         if isBlocked?() == true { return false }
-
-        let cmd = flags.contains(.maskCommand)
-        let shift = flags.contains(.maskShift)
-        guard cmd, !flags.contains(.maskControl), !flags.contains(.maskAlternate) else { return false }
-
-        var action: (() -> Void)?
-        if shift && KeepAwakeSettings.enabled && KeepAwakeSettings.key && Self.isShiftLessThan(event) {
-            action = onKeepAwake
-        } else if shift {
-            if CaptureSettings.enabled {
-                switch code {
-                case Self.key3 where CaptureSettings.screenKey: action = onScreenshot
-                case Self.key4 where CaptureSettings.areaKey: action = onArea
-                case Self.key5 where CaptureSettings.videoKey: action = onCaptureMenu
-                case Self.key6 where CaptureSettings.scrollKey: action = onScrolling
-                default: break
-                }
-            }
-        } else if code == Self.keySpace && Self.ownsCommandSpace {
-            action = onFileSearch
-        } else if TileSettings.enabled && Self.isLessThan(event) {
-            action = onTile
-        }
-        guard let action else { return false }
+        // Her kısayol ⌘ ya da ⌃ ister (varsayılanların hepsi ⌘'li): ötekiler için karakterlere hiç bakılmaz
+        guard flags.contains(.maskCommand) || flags.contains(.maskControl) else { return false }
+        guard let id = match(KeyInput.from(event)), let action = action(for: id) else { return false }
 
         swallowedUp.insert(code)
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
@@ -63,27 +39,41 @@ import Cocoa
         return true
     }
 
-    /// Klavye düzeninden bağımsız: basılan tuş "<" karakterini üretiyor mu (Türkçe Q'da sol ⇧ yanındaki tuş).
-    private static func isLessThan(_ event: CGEvent) -> Bool {
-        guard let ns = NSEvent(cgEvent: event), let ch = ns.charactersIgnoringModifiers else { return false }
-        return ch == "<"
+    /// ⌘Space'in o an bizim olup olmadığı (denemelerde değiştirilir)
+    var commandSpaceOwned: () -> Bool = { ExtraKeys.ownsCommandSpace }
+
+    /// Basış hangi kısayolun: ayarlar her basışta okunur (değişiklik hemen geçerli). Sıra bugünküyle aynı:
+    /// ⌘⇧< önce, sonra ⌘⇧3/4/5/6, ⌘Space (yalnız Finder ya da Dosyalar öndeyken), ⌘<
+    func match(_ k: KeyInput) -> ShortcutID? {
+        for id in ShortcutID.extraKeysOrder where ShortcutBindings.isActive(id) && ShortcutBindings.matches(id, k) {
+            if id == .fileSearch && !commandSpaceOwned() { continue }
+            return id
+        }
+        return nil
     }
 
-    /// ⌘⇧<: Türkçe Q'da "<" tuşu (⇧ ile ">" olur), ABD düzeninde ⇧+virgül ("<")
-    private static func isShiftLessThan(_ event: CGEvent) -> Bool {
-        guard let ns = NSEvent(cgEvent: event) else { return false }
-        if ns.characters(byApplyingModifiers: []) == "<" { return true }
-        return ns.charactersIgnoringModifiers == "<"
+    private func action(for id: ShortcutID) -> (() -> Void)? {
+        switch id {
+        case .screen: return onScreenshot
+        case .area: return onArea
+        case .video: return onCaptureMenu
+        case .scroll: return onScrolling
+        case .tile: return onTile
+        case .fileSearch: return onFileSearch
+        case .keepAwake: return onKeepAwake
+        default: return nil
+        }
     }
+
+    /// Bu dinleyicinin açıp kapattığı macOS kısayolları (⌘Tab Switcher'da, Spotlight applySpotlight'ta)
+    static let nativeIDs: [Int32] = [28, 30, 184, 181, 27]
 
     /// Ayarlara göre macOS'un kendi kısayollarını kapat / geri aç.
+    /// Bir macOS kısayolu yalnızca açık bir kısayolumuz tam onun tuşlarını kullanırken kapalı kalır
+    /// (ekran görüntüsü başka tuşa alınır ya da kapatılırsa macOS'un ⌘⇧3'ü geri gelir).
     func applyNative() {
-        let c = CaptureSettings.self
-        setNativeHotkeys([28], enabled: !(c.enabled && c.screenKey))
-        setNativeHotkeys([30], enabled: !(c.enabled && c.areaKey))
-        setNativeHotkeys([184], enabled: !(c.enabled && c.videoKey))
-        setNativeHotkeys([181], enabled: !(c.enabled && c.scrollKey))
-        setNativeHotkeys([27], enabled: !TileSettings.enabled)
+        let off = ShortcutBindings.liveNativeIDsToDisable(ownsCommandSpace: false)
+        for id in Self.nativeIDs { setNativeHotkeys([id], enabled: !off.contains(id)) }
         applySpotlight()
         observeWindows()
     }
@@ -117,7 +107,7 @@ import Cocoa
 
     /// Öndeki uygulama ya da Missing'in anahtar penceresi değişince çağrılır: Spotlight kısayolunu yalnızca gerektiğinde kapat
     func applySpotlight() {
-        let off = Self.ownsCommandSpace
+        let off = ShortcutBindings.liveNativeIDsToDisable(ownsCommandSpace: commandSpaceOwned()).contains(64)
         guard off != spotlightOff else { return }
         spotlightOff = off
         setNativeHotkeys([64], enabled: !off)
@@ -140,6 +130,21 @@ import Cocoa
                         self.applySpotlight()
                     }
                 }
+            }
+        }
+        // Kısayol sağ tıkla değişti ya da kapandı: macOS'un kısayolları hemen ona göre (güvenli girişte değil)
+        nc.addObserver(forName: ShortcutBindings.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.armed else { return }
+                self.applyNative()
+            }
+        }
+        // Klavye düzeni değişti: karakteriyle kaydedilmiş kısayolun tuşu da değişir, macOS kısayolları ona göre
+        DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"),
+                                                            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.armed else { return }
+                self.applyNative()
             }
         }
         nc.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in

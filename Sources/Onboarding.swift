@@ -4,8 +4,9 @@ import ApplicationServices
 
 // MARK: - İlk kurulum
 //
-// İlk açılışta hangi özelliklerin kullanılacağı sorulur. Seçilmeyenler kapatılır ve
-// izinleri istenmez; hepsi sonradan Ayarlar'dan (ya da Genel › Kurulum'dan) açılabilir.
+// İlk açılışta her özellik tek tek seçilir; hepsi kapalı başlar. Erişilebilirlik isteyenlerin satırında sarı ünlem
+// var. Seçilmeyenler kapalı kalır, izinleri istenmez; hepsi sonradan Ayarlar › Özellikler'den (ya da Genel ›
+// Kurulum'dan) açılabilir.
 
 enum Onboarding {
     private static let d = UserDefaults.standard
@@ -16,117 +17,193 @@ enum Onboarding {
         set { d.set(newValue, forKey: key) }
     }
 
-    /// Daha önce kurulmuş bir kopyaysa (eski sürümler her açılışta bu anahtarı yazar) kurulum gösterilmez.
-    /// Migration.run()'dan önce çağrılır.
-    static func prepare() {
-        guard d.object(forKey: key) == nil else { return }
-        let existing = d.object(forKey: "migratedFromGlassTabAudioHop") != nil
-            || d.object(forKey: "knownDevices") != nil
-        done = existing   // yeni kurulumda false yazılır: kurulum bitmeden çıkılırsa bir dahaki açılışta yine sorulur
+    /// Bu açılış gerçekten yeni bir kurulum mu (prepare karar verir; PermissionLegacy.run buna bakar)
+    private(set) static var freshInstall = false
+
+    /// macOS'un kendisinin her uygulamanın alanına yazdığı anahtarlar (pencere yerleri, dil…): Missing'in değil
+    static let systemKeyPrefixes = ["NS", "Apple", "com.apple.", "AK", "WebKit", "_"]
+
+    /// Yeni kurulum yalnız şu durumda: onboarding.done yok VE alanda Missing'e ait tek bir anahtar bile yok.
+    /// Şüphede eski kurulum sayılır (durum korunur, hiçbir şey kapatılmaz). Missing Video kendi alanına yazar
+    /// (com.firewallstudio.audiotab.video; Missing'inkini yalnız okur), onun anahtarları burada görünmez.
+    static func isFresh(_ domain: [String: Any]) -> Bool {
+        guard domain[key] == nil else { return false }
+        return domain.keys.allSatisfy { k in systemKeyPrefixes.contains { k.hasPrefix($0) } }
     }
 
-    /// Klavye kısayolu ya da pencere işi yapan bir özellik açık mı (Erişilebilirlik gerekir)
-    static var needsAccessibility: Bool {
-        if Profile.allCases.contains(where: { $0.enabled }) { return true }
-        if DeviceStore.shared.hotkeyEnabled { return true }
-        if CaptureSettings.enabled || TileSettings.enabled || FeatureID.snapBar.isOn { return true }
-        if FileSearchSettings.enabled { return true }
-        if FeatureID.finderDock.isOn { return true }   // Dock'taki Finder tıklamasını yakalar
-        let others = DockDragSettings.enabled || FinderMouseNav.enabled
-        return needsAccessibility(others: others,
-                                  volumeKeysOn: FeatureID.monitorVolumeKeys.isOn,   // ses tuşlarını yakalar (monitör sesi)
-                                  optionZoomOn: FeatureID.optionZoom.isOn,          // ⌥ + tekerleği yakalar
-                                  defaults: d)
+    /// İlk açılışta onboarding.done yazılır. Migration.run()'dan ve her ayar yazımından önce çağrılır.
+    /// - Missing'in alanında anahtarı olan kopya: eski kurulum, done = true (kurulum gösterilmez, hiçbir şey değişmez).
+    /// - Alan boş ama GlassTab / AudioHop ayarları var (Migration onları birazdan taşır): kurulum gösterilir,
+    ///   taşınan değerler seçili gelir (4.9'daki gibi); yeni kurulum sayılmaz, hiçbir şey kapatılmaz.
+    /// - Hiçbiri yok: yeni kurulum, done = false (kurulum bitmeden çıkılırsa anahtar false kalır: yine gösterilir).
+    /// - 4.9'da kurulumu yarıda bırakmış kopya (done = false yazılı, 4.10 göçü hiç çalışmamış): yeni kurulum gibi,
+    ///   her şey kapalı başlar (anahtarsız varsayılanlar 20'den fazla özelliği seçili getirirdi).
+    static func prepare(_ defaults: UserDefaults = .standard, domain: [String: Any]? = nil,
+                        oldDomains: [[String: Any]]? = nil) {
+        freshInstall = false
+        if defaults.object(forKey: key) != nil {
+            if !defaults.bool(forKey: key), defaults.object(forKey: PermissionLegacy.migratedKey) == nil { freshInstall = true }
+            return
+        }
+        let all = domain ?? defaults.persistentDomain(forName: Bundle.main.bundleIdentifier ?? AppResources.mainID) ?? [:]
+        guard isFresh(all) else { defaults.set(true, forKey: key); return }
+        let old = oldDomains ?? Migration.sourceDomains.compactMap { defaults.persistentDomain(forName: $0) }
+        freshInstall = old.allSatisfy(isFresh)
+        defaults.set(false, forKey: key)
     }
 
-    /// Ses tuşları ve ⌥ + tekerlek yalnız elle açıldıysa (anahtar kayıtlı ve true) izin ister; yalnız varsayılanla
-    /// açıkken izin varsa çalışır, yoksa sessiz kalır (güncellemeden sonra kimseye yeni izin sorulmasın)
-    static func needsAccessibility(others: Bool, volumeKeysOn: Bool, optionZoomOn: Bool, defaults: UserDefaults) -> Bool {
-        if others { return true }
-        func explicit(_ key: String) -> Bool { defaults.object(forKey: key) as? Bool == true }
-        if volumeKeysOn && explicit(VolumeKeySettings.key) { return true }
-        if optionZoomOn && explicit(OptionZoomSettings.key) { return true }
+    /// Açık bir özellik Erişilebilirlik istiyor mu (eski ad; doğrusu PermissionNeeds'te)
+    static var needsAccessibility: Bool { PermissionNeeds.accessibility }
+
+    /// Açık bir özellik Ekran Kaydı istiyor mu
+    static var needsScreenRecording: Bool { PermissionNeeds.screenRecording }
+}
+
+// MARK: - İzin okuma ve sorma (tek kapı)
+//
+// İzin durumunu okuyan ve macOS'un izin sorusunu açan her çağrı buradan geçer; denemeler kapakları değiştirip
+// kaç kez okunduğunu / sorulduğunu sayar.
+
+enum PermissionAccess {
+    static var axTrusted: () -> Bool = { AXIsProcessTrusted() }
+    static var axPrompt: () -> Void = {
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+    static var screenTrusted: () -> Bool = { CGPreflightScreenCaptureAccess() }
+    static var screenPrompt: () -> Void = { _ = CGRequestScreenCaptureAccess() }
+    static var fullDiskAccess: () -> Bool = { OnboardingModel.hasFullDiskAccess }
+    /// Sistem Ayarları'nda bölüm aç
+    static var openPane: (String) -> Void = { SettingsModel.open($0) }
+    static var defaults: UserDefaults = .standard
+
+    /// Kurulum seçimleri yazarken soru açılmaz (kurulumun kendi izin adımı ve bitişi sorar)
+    static var suppressPrompts = false
+
+    /// İzin yoksa Erişilebilirlik sorusunu aç. İzin var mı döner.
+    @discardableResult
+    static func askAccessibility() -> Bool {
+        if axTrusted() { return true }
+        if !suppressPrompts { axPrompt() }
         return false
     }
 
-    /// Pencere önizlemeleri ya da ekran çekimi açık mı (Ekran Kaydı gerekir)
-    static var needsScreenRecording: Bool {
-        if CaptureSettings.enabled { return true }
-        return Profile.allCases.contains { $0.enabled && $0.previews }
+    static func askScreenRecording() {
+        if screenTrusted() { return }
+        if !suppressPrompts { screenPrompt() }
     }
-}
 
-// MARK: - Özellik listesi
+    /// Ayarlar kapanırken: açık ve sorabilecek bir özellik istiyorsa sor (özellik Ayarlar'da açıldıysa o an)
+    static func askForOpenFeatures() {
+        if PermissionNeeds.accessibilityPrompt { askAccessibility() }
+        if PermissionNeeds.screenRecording { askScreenRecording() }
+    }
 
-enum SetupPermission: CaseIterable {
-    case accessibility, screen, disk
-
-    var title: String {
-        switch self {
-        case .accessibility: return L("Erişilebilirlik")
-        case .screen: return L("Ekran Kaydı")
-        case .disk: return L("Tam Disk Erişimi")
+    static func granted(_ p: FeaturePermission) -> Bool {
+        switch p {
+        case .accessibility: return axTrusted()
+        case .screenRecording: return screenTrusted()
+        case .fullDiskAccess: return fullDiskAccess()
+        case .automation, .audioCapture, .admin: return false
         }
     }
 
-    var icon: String {
-        switch self {
-        case .accessibility: return "accessibility"
-        case .screen: return "rectangle.dashed.badge.record"
-        case .disk: return "internaldrive"
-        }
-    }
-
-    var pane: String {
-        switch self {
-        case .accessibility: return "Privacy_Accessibility"
-        case .screen: return "Privacy_ScreenCapture"
-        case .disk: return "Privacy_AllFiles"
+    /// Kurulumdaki "İzin ver": ilk basışta macOS'un kendi sorusu, sonrakilerde Sistem Ayarları'ndaki bölüm
+    static func request(_ p: FeaturePermission) {
+        guard let pane = p.pane else { return }
+        let askedKey = "onboarding.asked.\(pane)"
+        let asked = defaults.bool(forKey: askedKey)
+        defaults.set(true, forKey: askedKey)
+        switch p {
+        case .accessibility where !asked: axPrompt()
+        case .screenRecording where !asked: screenPrompt()
+        default: openPane(pane)
         }
     }
 }
 
-struct SetupFeature: Identifiable {
-    let id: String
-    let icon: String
-    let title: String
-    let keys: String
-    let permissions: [SetupPermission]
-    let get: () -> Bool
-    let set: (Bool) -> Void
+// MARK: - Dinleyicilerin kapısı
+//
+// Erişilebilirlik isteyen hiçbir özellik açık değilse: izin durumu okunmaz, bekleme zamanlayıcısı kurulmaz,
+// ortak tuş yakalayıcı kurulmaz (izin zaten verilmiş olsa bile), varsa kaldırılır. Biri açılınca izin varsa
+// hemen kurulur, yoksa izin gelene kadar 1,5 sn'de bir bakılır. Son özellik kapanınca yakalayıcı ve bekleme durur.
 
-    static var all: [SetupFeature] {
-        let store = DeviceStore.shared
-        return [
-            SetupFeature(id: "switcher", icon: "rectangle.on.rectangle", title: L("Pencere değiştirici"),
-                         keys: "⌘Tab  ⌥Tab", permissions: [.accessibility],
-                         get: { Profile.cmd.enabled || Profile.opt.enabled },
-                         set: { v in Profile.cmd.enabled = v; Profile.opt.enabled = v }),
-            SetupFeature(id: "previews", icon: "photo.on.rectangle", title: L("Pencere önizlemeleri"),
-                         keys: "", permissions: [.screen],
-                         get: { Profile.allCases.contains { $0.previews } },
-                         set: { v in
-                             Profile.opt.previews = v
-                             if !v { Profile.cmd.previews = false }
-                         }),
-            SetupFeature(id: "audio", icon: "speaker.wave.2.fill", title: L("Ses cihazı kısayolu"),
-                         keys: store.hotkeyChoice.symbol, permissions: [.accessibility],
-                         get: { store.hotkeyEnabled }, set: { store.hotkeyEnabled = $0 }),
-            SetupFeature(id: "capture", icon: "camera.viewfinder", title: L("Ekran görüntüsü ve kayıt"),
-                         keys: "⌘⇧3  4  5  6", permissions: [.accessibility, .screen],
-                         get: { CaptureSettings.enabled }, set: { CaptureSettings.enabled = $0 }),
-            SetupFeature(id: "tile", icon: "rectangle.split.3x1", title: L("Ekran bölme"),
-                         keys: "⌘<", permissions: [.accessibility],
-                         get: { TileSettings.enabled || SnapBarSettings.enabled },
-                         set: { v in TileSettings.enabled = v; SnapBarSettings.enabled = v }),
-            SetupFeature(id: "search", icon: "magnifyingglass", title: L("Dosya ara"),
-                         keys: "⌘Space", permissions: [.accessibility, .disk],
-                         get: { FileSearchSettings.enabled }, set: { FileSearchSettings.enabled = $0 }),
-            SetupFeature(id: "helpers", icon: "dock.arrow.up.rectangle", title: L("Dock ve fare yardımcıları"),
-                         keys: "", permissions: [.accessibility],
-                         get: { DockDragSettings.enabled || FinderMouseNav.enabled },
-                         set: { v in DockDragSettings.enabled = v; FinderMouseNav.enabled = v }),
-        ]
+@MainActor final class InputGate {
+    struct Ops {
+        var startSharedTap: () -> Void
+        var stopSharedTap: () -> Void
+        var sharedTapRunning: () -> Bool
+        /// Diğer dinleyiciler kendi bayraklarına göre başlar / durur (Mouse, Finder araması, Dock, bölme çubuğu…)
+        var syncListeners: () -> Void
+        /// Tekrarlayan zamanlayıcı; dönen kapanış onu durdurur
+        var schedule: (TimeInterval, @escaping () -> Void) -> () -> Void
+    }
+
+    static let pollInterval: TimeInterval = 1.5
+
+    private let ops: Ops
+    private var cancelPoll: (() -> Void)?
+    /// Dinleyiciler bir kez izinle başladı mı
+    private(set) var inputStarted = false
+    var isPolling: Bool { cancelPoll != nil }
+
+    init(ops: Ops) { self.ops = ops }
+
+    /// Açılış (kurulumdan sonra): sorabilecek bir özellik istiyorsa bir kez sor, sonra dinleyicileri ayarla
+    func launch() {
+        if PermissionNeeds.accessibilityPrompt { PermissionAccess.askAccessibility() }
+        sync()
+    }
+
+    /// Dinleyicileri açık özelliklere ve izne göre ayarla (özellik açılıp kapanınca da çağrılır)
+    func sync() {
+        guard PermissionNeeds.accessibility else {
+            stopPolling()
+            if ops.sharedTapRunning() { ops.stopSharedTap() }
+            if inputStarted { ops.syncListeners() }   // açık kalan dinleyiciler kendi bayraklarına göre kapanır
+            return
+        }
+        guard PermissionAccess.axTrusted() else { startPolling(); return }
+        stopPolling()
+        inputStarted = true
+        applyTap()
+        ops.syncListeners()
+    }
+
+    /// Bekçi turu: yakalayıcı gerekiyor ama yoksa (kurulamadı) izin varken yeniden kur; gerekmiyorsa kaldır
+    func guardTick() {
+        guard PermissionNeeds.accessibility else {
+            if isPolling || ops.sharedTapRunning() { sync() }
+            return
+        }
+        guard !isPolling else { return }
+        // Bir alt ayar (ör. uyanık tut tuşu) ihtiyacı sync() olmadan geri getirdiyse: beklemeyi / dinleyicileri kur
+        guard inputStarted else { sync(); return }
+        let want = PermissionNeeds.sharedTap
+        guard want != ops.sharedTapRunning() else { return }
+        if want, !PermissionAccess.axTrusted() { startPolling(); return }   // izin geri alındı: gelene kadar bekle
+        applyTap()
+    }
+
+    private func applyTap() {
+        let want = PermissionNeeds.sharedTap
+        if want, !ops.sharedTapRunning() { ops.startSharedTap() }
+        if !want, ops.sharedTapRunning() { ops.stopSharedTap() }
+    }
+
+    private func startPolling() {
+        guard cancelPoll == nil else { return }
+        cancelPoll = ops.schedule(Self.pollInterval) { [weak self] in self?.pollTick() }
+    }
+
+    private func stopPolling() {
+        cancelPoll?()
+        cancelPoll = nil
+    }
+
+    /// İzin bekleme turu: gerek kalmadıysa durur, izin geldiyse dinleyicileri başlatır
+    func pollTick() {
+        guard PermissionNeeds.accessibility else { stopPolling(); return }
+        if PermissionAccess.axTrusted() { sync() }
     }
 }
 
@@ -135,34 +212,71 @@ struct SetupFeature: Identifiable {
 final class OnboardingModel: ObservableObject {
     @Published var step = 0
     @Published private(set) var tick = 0
-    let features = SetupFeature.all
+    /// Seçilenler (bağlı özellikler ana özellikleri seçilmese de hatırlanır; ana özellik seçilince görünür)
+    @Published private(set) var selected: Set<FeatureID>
+    /// Ayar dosyasından alındı: kapanırken seçimler yazılmaz
+    var imported = false
     private var timer: Timer?
 
-    func binding(_ f: SetupFeature) -> Binding<Bool> {
-        Binding(get: { f.get() }, set: { [weak self] v in
-            self?.objectWillChange.send()
-            f.set(v)
+    /// Sunulan gruplar (desteklenen özelliği olanlar), Ayarlar › Özellikler'deki sırayla
+    let groups: [FeatureGroup] = FeatureGroup.allCases.filter { $0.features.contains(where: \.isSupported) }
+
+    /// Şu anki durumla başlar: yeni kurulumda hepsi kapalı, sonradan açılınca olduğu gibi
+    /// Kurulum açılırken seçili olanlar (kullanıcının değiştirdiklerini bulmak için)
+    private let initial: Set<FeatureID>
+
+    init() {
+        let suspended = FeatureID.suspendedIDs
+        let start = Set(FeatureID.allCases.filter { f in
+            f.isSupported && (f.rawOn || (!f.parentOn && suspended.contains(f)))
         })
+        initial = start
+        selected = start
     }
 
-    func isOn(_ id: String) -> Bool { features.first { $0.id == id }?.get() ?? false }
+    func isSelected(_ f: FeatureID) -> Bool { selected.contains(f) }
 
-    /// Seçimlere göre istenecek izinler (Tam Disk Erişimi isteğe bağlı)
-    var permissions: [SetupPermission] {
-        var out: [SetupPermission] = []
-        if Onboarding.needsAccessibility { out.append(.accessibility) }
-        if Onboarding.needsScreenRecording { out.append(.screen) }
-        if FileSearchSettings.enabled { out.append(.disk) }
-        return out
+    func set(_ f: FeatureID, _ on: Bool) {
+        if on { selected.insert(f) } else { selected.remove(f) }
     }
 
-    func granted(_ p: SetupPermission) -> Bool {
-        switch p {
-        case .accessibility: return AXIsProcessTrusted()
-        case .screen: return CGPreflightScreenCaptureAccess()
-        case .disk: return Self.hasFullDiskAccess
+    func binding(_ f: FeatureID) -> Binding<Bool> {
+        Binding(get: { [weak self] in self?.isSelected(f) ?? false }, set: { [weak self] v in self?.set(f, v) })
+    }
+
+    private func parentChosen(_ f: FeatureID) -> Bool { f.requires.isEmpty || f.requires.contains(where: isChosen) }
+
+    /// Seçili ve ana özelliği seçili (kurulum bitince açık olacak)
+    func isChosen(_ f: FeatureID) -> Bool { f.isSupported && selected.contains(f) && parentChosen(f) }
+
+    var chosen: [FeatureID] { FeatureID.allCases.filter(isChosen) }
+
+    /// Grubun satırları: desteklenen ve ana özelliği seçili olanlar
+    func rows(_ g: FeatureGroup) -> [FeatureID] { g.features.filter { $0.isSupported && parentChosen($0) } }
+
+    /// Seçilen özelliğin kurulumdan sonra isteyeceği izinler: seçim yazıldıktan sonraki hale göre (değiştiricinin
+    /// kendi önizleme ayarı; ⌥Tab'da varsayılanı açık). Gruplu görünüm önizlemeleri açar.
+    private func needs(_ f: FeatureID) -> [FeaturePermission] {
+        switch f {
+        case .grouped: return [.screenRecording]
+        case .cmdTab, .optTab:
+            let previews = (f == .cmdTab ? Profile.cmd : Profile.opt).previews
+            return previews ? [.accessibility, .screenRecording] : [.accessibility]
+        default: return f.activePermissions
         }
     }
+
+    /// Bu izni isteyen seçili özellikler
+    func needing(_ p: FeaturePermission) -> [FeatureID] { chosen.filter { needs($0).contains(p) } }
+
+    /// İzin adımında listelenenler: yalnız seçilenlerin istediği, önceden verilebilen izinler
+    var permissions: [FeaturePermission] {
+        FeaturePermission.allCases.filter { $0.grantable && !needing($0).isEmpty }
+    }
+
+    func granted(_ p: FeaturePermission) -> Bool { PermissionAccess.granted(p) }
+
+    func request(_ p: FeaturePermission) { PermissionAccess.request(p) }
 
     /// Tam Disk Erişimi var mı: korunan dosyalardan biri gerçekten açılabiliyor mu.
     /// (İzin dosya izinleriyle değil açarken denetlendiği için isReadableFile yanılır.)
@@ -179,20 +293,15 @@ final class OnboardingModel: ObservableObject {
         return false
     }
 
-    /// İlk basışta macOS'un kendi sorusu, sonrakilerde Sistem Ayarları'ndaki ilgili bölüm
-    func request(_ p: SetupPermission) {
-        let askedKey = "onboarding.asked.\(p.pane)"
-        let asked = UserDefaults.standard.bool(forKey: askedKey)
-        UserDefaults.standard.set(true, forKey: askedKey)
-        switch p {
-        case .accessibility where !asked:
-            let opts = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(opts)
-        case .screen where !asked:
-            _ = CGRequestScreenCaptureAccess()
-        default:
-            SettingsModel.open(p.pane)
-        }
+    /// Seçimleri yaz: Ayarlar › Özellikler'de aynı düğmelere basılmış gibi (FeatureID.applySelection), çalışan
+    /// parçalara bir kez uygulanır; sonra her bayrak açıkça yazılır. Hiçbir şey değişmediyse hiçbir şey olmaz.
+    func commit(settings: SettingsModel?) {
+        guard !imported else { return }
+        let was = PermissionAccess.suppressPrompts
+        PermissionAccess.suppressPrompts = true
+        defer { PermissionAccess.suppressPrompts = was }
+        FeatureID.applySelection(from: initial, to: selected, model: settings)
+        FeatureID.writeAllExplicitly()
     }
 
     func startWatching() {
@@ -214,6 +323,10 @@ final class OnboardingController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var model: OnboardingModel?
     private var onFinish: (() -> Void)?
+    /// Seçimler yazılırken uygulanacak Ayarlar modeli
+    weak var settingsModel: SettingsModel?
+
+    static let size = NSSize(width: 540, height: 680)
 
     var isVisible: Bool { window?.isVisible == true }
 
@@ -226,7 +339,7 @@ final class OnboardingController: NSObject, NSWindowDelegate {
         }
         let m = OnboardingModel()
         model = m
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 640),
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size),
                          styleMask: [.titled, .closable, .fullSizeContentView],
                          backing: .buffered, defer: false)
         w.titlebarAppearsTransparent = true
@@ -238,7 +351,8 @@ final class OnboardingController: NSObject, NSWindowDelegate {
         w.appearance = NSAppearance(named: .darkAqua)
         w.isReleasedWhenClosed = false
         w.delegate = self
-        let view = OnboardingView(model: m) { [weak self] in self?.window?.close() }
+        let view = OnboardingView(model: m, close: { [weak self] in self?.window?.close() },
+                                  importSettings: { [weak self] in self?.importSettings() })
         w.contentView = NSHostingView(rootView: view)
         w.center()
         window = w
@@ -246,14 +360,40 @@ final class OnboardingController: NSObject, NSWindowDelegate {
         w.makeKeyAndOrderFront(nil)
     }
 
+    /// Ayar dosyasından alınınca Missing yeniden açılır (SettingsTransfer.relaunchDelay sonra). Bu süre geçip hâlâ
+    /// çalışıyorsak yeniden açılış olmadı: kurulum bitmiş gibi devam edilir (özellikler başlar).
+    static var importFallbackDelay: TimeInterval = 5
+    var afterImport: (TimeInterval, @escaping () -> Void) -> Void = { d, f in
+        DispatchQueue.main.asyncAfter(deadline: .now() + d, execute: f)
+    }
+
+    /// "Ayar dosyasından al…": alınırsa kurulum biter (seçimler yazılmaz; ayarlar dosyadan geldi)
+    private func importSettings() {
+        MainActor.assumeIsolated {
+            SettingsTransfer.importWithPanel(attachedTo: window) { [weak self] ok in
+                guard ok, let self else { return }
+                self.model?.imported = true
+                self.window?.close()
+            }
+        }
+    }
+
     /// Kapatma düğmesi de "Bitti" sayılır: o anki seçimler geçerli
     func windowWillClose(_ notification: Notification) {
         model?.stopWatching()
+        let imported = model?.imported == true
+        model?.commit(settings: settingsModel)
         window = nil
         model = nil
         let done = onFinish
         onFinish = nil
-        done?()
+        // Ayar dosyasından alındıysa: içe aktarma kurulumu bitmiş sayar ve Missing'i yeniden açar; izinler
+        // yeni açılışta sorulur. Yeniden açılış olmazsa (çıkış iptal edildi) bir süre sonra normal bitişe dönülür.
+        if imported {
+            afterImport(Self.importFallbackDelay) { done?() }
+        } else {
+            done?()
+        }
     }
 }
 
@@ -262,15 +402,18 @@ final class OnboardingController: NSObject, NSWindowDelegate {
 struct OnboardingView: View {
     @ObservedObject var model: OnboardingModel
     let close: () -> Void
+    var importSettings: () -> Void = {}
+    /// Denemelerde ilk sayfanın kaydırılmış hali çizilir (ekran dışı çizimde kaydırma yapılamıyor)
+    var previewOffset: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
             if model.step == 0 { featuresStep } else { permissionsStep }
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 44)
-        .padding(.bottom, 24)
-        .frame(width: 520, height: 640)
+        .padding(.horizontal, 24)
+        .padding(.top, 36)
+        .padding(.bottom, 20)
+        .frame(width: OnboardingController.size.width, height: OnboardingController.size.height)
         .background(
             ZStack {
                 GlassBlur(material: .hudWindow)
@@ -287,23 +430,21 @@ struct OnboardingView: View {
 
     @ViewBuilder private var featuresStep: some View {
         header(icon: nil, title: L("Missing'e hoş geldin"), subtitle: L("Neleri kullanacaksın? Sonra Ayarlar'dan değiştirebilirsin."))
-        VStack(spacing: 0) {
-            ForEach(model.features) { f in
-                featureRow(f)
-                if f.id != model.features.last?.id { Divider().opacity(0.35).padding(.leading, 44) }
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(model.groups) { g in groupBlock(g) }
             }
+            .padding(.trailing, 10)
+            .padding(.bottom, 4)
+            .offset(y: -previewOffset)
         }
-        .padding(.vertical, 4)
-        .padding(.horizontal, 14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.white.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
-        Spacer(minLength: 12)
+        Spacer(minLength: 10)
         let perms = model.permissions
-        HStack {
-            Text(perms.isEmpty ? L("İzin gerekmiyor") : perms.map(\.title).joined(separator: " · "))
-                .font(.system(size: 11.5))
-                .foregroundStyle(.white.opacity(0.5))
-                .lineLimit(1)
+        HStack(spacing: 12) {
+            Button(L("Ayar dosyasından al…"), action: importSettings)
+                .buttonStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.6))
             Spacer()
             Button(perms.isEmpty ? L("Bitti") : L("Devam")) {
                 if perms.isEmpty { close() } else {
@@ -316,26 +457,56 @@ struct OnboardingView: View {
         }
     }
 
-    private func featureRow(_ f: SetupFeature) -> some View {
-        let disabled = f.id == "previews" && !model.isOn("switcher")
-        let on = f.get()
-        return HStack(spacing: 12) {
+    private func groupBlock(_ g: FeatureGroup) -> some View {
+        let rows = model.rows(g)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: g.icon).font(.system(size: 10, weight: .semibold))
+                Text(LUpper(g.title)).font(.system(size: 10.5, weight: .bold))
+            }
+            .foregroundStyle(.white.opacity(0.45))
+            .padding(.leading, 4)
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element) { i, f in
+                    if i > 0 { Divider().opacity(0.3).padding(.leading, f.isNested ? 62 : 44) }
+                    featureRow(f)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.10), lineWidth: 1))
+        }
+    }
+
+    private func featureRow(_ f: FeatureID) -> some View {
+        let on = model.isChosen(f)
+        let nested = f.isNested
+        return HStack(spacing: 10) {
             Image(systemName: f.icon)
-                .font(.system(size: 14, weight: .semibold))
-                .frame(width: 32, height: 32)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(on ? Brand.red.opacity(0.85) : Color.white.opacity(0.10)))
-            Text(f.title).font(.system(size: 13.5, weight: .medium))
-            Spacer()
-            if !f.keys.isEmpty {
-                Text(f.keys)
+                .font(.system(size: nested ? 11 : 12.5, weight: .semibold))
+                .frame(width: nested ? 22 : 28, height: nested ? 22 : 28)
+                .background(RoundedRectangle(cornerRadius: nested ? 6 : 8, style: .continuous)
+                    .fill(on ? Brand.red.opacity(nested ? 0.6 : 0.85) : Color.white.opacity(0.10)))
+                .foregroundStyle(on ? Color.white : Color.white.opacity(0.55))
+            Text(f.title)
+                .font(.system(size: nested ? 12.5 : 13, weight: nested ? .regular : .medium))
+                .lineLimit(1)
+                .layoutPriority(1)
+            InfoTip(text: f.about, tip: f.help)
+            Spacer(minLength: 6)
+            if let s = f.shortcut {
+                Text(s)
                     .font(.system(size: 11.5, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.5))
+                    .lineLimit(1)
+                    .fixedSize()
             }
+            PermissionMark(feature: f, size: 11)
             BrandToggle(isOn: model.binding(f))
         }
-        .padding(.vertical, 8)
-        .opacity(disabled ? 0.4 : 1)
-        .disabled(disabled)
+        .padding(.leading, nested ? 18 : 0)
+        .padding(.vertical, 6)
     }
 
     // MARK: Adım 2: izinler
@@ -368,8 +539,9 @@ struct OnboardingView: View {
         }
     }
 
-    private func permissionRow(_ p: SetupPermission) -> some View {
+    private func permissionRow(_ p: FeaturePermission) -> some View {
         let ok = model.granted(p)
+        let who = model.needing(p).map(\.title).joined(separator: " · ")
         return HStack(spacing: 12) {
             Image(systemName: p.icon)
                 .font(.system(size: 15, weight: .medium))
@@ -377,11 +549,11 @@ struct OnboardingView: View {
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.white.opacity(0.10)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.title).font(.system(size: 13.5, weight: .medium))
-                if p == .disk {
-                    Text(L("İsteğe bağlı · tüm diskte arama"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.5))
-                }
+                Text(p.optional ? L("İsteğe bağlı · %@", who) : who)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             if ok {
@@ -398,17 +570,17 @@ struct OnboardingView: View {
     // MARK: Başlık
 
     private func header(icon: String?, title: String, subtitle: String) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             if let icon {
-                Image(systemName: icon).font(.system(size: 36)).foregroundStyle(Brand.red).frame(height: 64)
+                Image(systemName: icon).font(.system(size: 32)).foregroundStyle(Brand.red).frame(height: 52)
             } else {
-                Image(nsImage: Brand.leaf).resizable().frame(width: 64, height: 64)
+                Image(nsImage: Brand.leaf).resizable().frame(width: 52, height: 52)
             }
-            Text(title).font(.system(size: 22, weight: .bold))
+            Text(title).font(.system(size: 21, weight: .bold))
             Text(subtitle)
                 .font(.system(size: 12.5))
                 .foregroundStyle(.white.opacity(0.6))
         }
-        .padding(.bottom, 20)
+        .padding(.bottom, 16)
     }
 }

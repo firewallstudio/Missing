@@ -192,7 +192,8 @@ struct MenuBarView: View {
         #if SNAPSHOT
         return false
         #else
-        return !preview && Onboarding.needsAccessibility && !AXIsProcessTrusted()
+        // Yalnız sorabilecek açık bir özellik istiyorsa (hiçbiri istemiyorsa izin okunmaz bile)
+        return !preview && PermissionNeeds.accessibilityPrompt && !PermissionAccess.axTrusted()
         #endif
     }
 
@@ -469,20 +470,20 @@ struct MenuBarView: View {
     private func spec(_ t: MenuBarTileID) -> TileSpec {
         switch t {
         case .tile:
-            return TileSpec(symbol: t.icon, title: t.title, help: "⌘<") { run { actions.tile() } }
+            return TileSpec(symbol: t.icon, title: t.title, help: ShortcutText.tip(.tile)) { run { actions.tile() } }
         case .area:
-            return TileSpec(symbol: t.icon, title: t.title, help: "⌘⇧4") { run(after: 0.25) { actions.capture(.area) } }
+            return TileSpec(symbol: t.icon, title: t.title, help: ShortcutText.tip(.area)) { run(after: 0.25) { actions.capture(.area) } }
         case .record:
             if actions.isRecording() {
-                return TileSpec(symbol: "stop.circle.fill", title: L("Kaydı durdur"), help: "⌘⇧5", active: true) {
+                return TileSpec(symbol: "stop.circle.fill", title: L("Kaydı durdur"), help: ShortcutText.tip(.video), active: true) {
                     run { actions.stopRecording() }
                 }
             }
-            return TileSpec(symbol: t.icon, title: t.title, help: "⌘⇧5") { run(after: 0.25) { actions.capture(.recordScreen) } }
+            return TileSpec(symbol: t.icon, title: t.title, help: ShortcutText.tip(.video)) { run(after: 0.25) { actions.capture(.recordScreen) } }
         case .scroll:
-            return TileSpec(symbol: t.icon, title: t.title, help: "⌘⇧6") { run(after: 0.25) { actions.capture(.scroll) } }
+            return TileSpec(symbol: t.icon, title: t.title, help: ShortcutText.tip(.scroll)) { run(after: 0.25) { actions.capture(.scroll) } }
         case .screen:
-            return TileSpec(symbol: t.icon, title: t.title, help: "⌘⇧3") { run(after: 0.25) { actions.capture(.screen) } }
+            return TileSpec(symbol: t.icon, title: t.title, help: ShortcutText.tip(.screen)) { run(after: 0.25) { actions.capture(.screen) } }
         case .window:
             return TileSpec(symbol: t.icon, title: t.title, help: nil) { run(after: 0.25) { actions.capture(.window) } }
         case .power:
@@ -501,7 +502,7 @@ struct MenuBarView: View {
         case .files:
             return TileSpec(symbol: t.icon, title: t.title, help: nil) { run { actions.openFiles() } }
         case .fileSearch:
-            return TileSpec(symbol: t.icon, title: t.title, help: "⌘Space") { run { actions.openFileSearch() } }
+            return TileSpec(symbol: t.icon, title: t.title, help: ShortcutText.tip(.fileSearch)) { run { actions.openFileSearch() } }
         case .cleanup:
             return TileSpec(symbol: t.icon, title: t.title, help: nil) { run { actions.openSettings(.cleanup) } }
         case .keepAwake:

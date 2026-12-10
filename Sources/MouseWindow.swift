@@ -52,7 +52,13 @@ enum MouseSection: String, CaseIterable {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: w)
     }
 
+    /// Mouse sayfasındaki aç / kapa: Ayarlar › Özellikler ile aynı yol (sessiz listesi, izin kapısı, menü)
+    func setFeature(_ on: Bool) {
+        FeatureID.mouse.set(on, model: FeatureEnv.settingsModel)
+    }
+
     /// Özelliği aç/kapat. İlk açılışta bilgisayardaki başka fare uygulamalarının ayarları kendiliğinden alınır.
+    /// Düğmeler setFeature'dan geçer (bu, FeatureEnv.mouseSet ile oradan çağrılır).
     func setEnabled(_ on: Bool) {
         var c = config
         c.enabled = on
@@ -63,9 +69,7 @@ enum MouseSection: String, CaseIterable {
         }
         commit(c)
         // Kaydırma ve tuşlar için erişilebilirlik izni gerekir (imleç ayarları izinsiz de çalışır)
-        if on, !AXIsProcessTrusted() {
-            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-        }
+        if on { PermissionAccess.askAccessibility() }
     }
 
     func importOthers() {
@@ -194,7 +198,7 @@ struct MouseSettingsPage: View {
             }
             if !model.config.enabled && model.section != .general { offBanner }
             if !model.conflicts.isEmpty { conflictBanner }
-            if model.config.enabled, !MouseEngine.shared.isRunning, !AXIsProcessTrusted(), model.section != .general, !MouseModel.snapshot { permissionBanner }
+            if model.config.enabled, !MouseEngine.shared.isRunning, !PermissionAccess.axTrusted(), model.section != .general, !MouseModel.snapshot { permissionBanner }
             Group {
                 switch model.section {
                 case .scrolling: MouseScrollingPage(model: model)
@@ -280,7 +284,7 @@ struct MouseSettingsPage: View {
 
     private var offBanner: some View {
         banner("pause.circle.fill", .orange, L("Mouse kapalı; ayarlar kaydediliyor ama uygulanmıyor."), L("Aç")) {
-            model.setEnabled(true)
+            model.setFeature(true)
         }
     }
 
@@ -479,7 +483,8 @@ struct ActionPicker: View {
             Menu {
                 ForEach(Array(MouseActionKind.groups.enumerated()), id: \.offset) { i, g in
                     if i > 0 { Divider() }
-                    ForEach(g, id: \.self) { k in
+                    // Ekran çekimi kapalıyken çekim eylemleri seçilemez (atanmışsa da çalışmaz)
+                    ForEach(g.filter { FeatureID.capture.isOn || !MouseActions.captureKinds.contains($0) }, id: \.self) { k in
                         Button(k.title) {
                             var a = MouseAction(kind: k)
                             if k == .openApp || k == .openFile { a.target = choose(app: k == .openApp) }
@@ -868,7 +873,7 @@ struct MouseGeneralPage: View {
 
     var body: some View {
         Card(title: L("Mouse"), icon: "computermouse.fill",
-             isOn: Binding(get: { model.config.enabled }, set: { model.setEnabled($0) }),
+             isOn: Binding(get: { model.config.enabled }, set: { model.setFeature($0) }),
              subtitle: L("Kaydırma, imleç ve tuş ayarlarının hepsi"), startOpen: true) {
             if model.config.enabled {
                 Row(L("Durum"), nil) {

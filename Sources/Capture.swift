@@ -1030,9 +1030,12 @@ struct CapturePaletteView: View {
         if isRecording { stopRecording() } else if palette.isVisible { palette.hide() } else { palette.show() }
     }
 
+    /// Ekran Kaydı izni (izin kapısından: denemelerde sahte). Ekran çekimi özelliği kapalıysa hiçbir şey yapılmaz,
+    /// izin de sorulmaz.
     private func ensurePermission() -> Bool {
-        if CGPreflightScreenCaptureAccess() { return true }
-        _ = CGRequestScreenCaptureAccess()
+        guard FeatureID.capture.isOn else { return false }
+        if PermissionAccess.screenTrusted() { return true }
+        PermissionAccess.askScreenRecording()
         hud.show(name: L("Ekran Kaydı izni gerekli (Ayarlar › İzinler)"), symbol: "lock.fill")
         return false
     }
