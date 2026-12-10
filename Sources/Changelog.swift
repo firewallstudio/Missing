@@ -16,6 +16,12 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.10.3", items: [
+            ("Dosyalar: kenar çubuğundaki başlık bir klasöre bağlanabilir (sağ tık › Klasöre bağla…). Başlığın adına tıklayınca o klasör açılır; ok ve satırın kalanı yine açar / kapar",
+             "Files: a sidebar heading can be linked to a folder (right-click › Link to Folder…). Clicking the heading's name then opens that folder; the arrow and the rest of the row still fold it"),
+            ("Dosyalar: kenar çubuğu başlıklarına renk verilebilir (sağ tık › Renk)",
+             "Files: sidebar headings can be given a color (right-click › Color)"),
+        ]),
         ChangelogEntry(version: "4.10.2", items: [
             ("Dosyalar: sekmeyi sürükleyince artık pencerenin tamamı peşinden gelmiyor; sekmeler sıralanabiliyor, kendi penceresine çekilebiliyor ve başka bir Dosyalar penceresine bırakılabiliyor",
              "Files: dragging a tab no longer drags the whole window along, so tabs can be reordered, pulled out into their own window and dropped onto another Files window"),

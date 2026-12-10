@@ -2149,7 +2149,7 @@ private struct FilesSidebar: View {
             }
         default:
             if let g = state.groups.first(where: { $0.id.uuidString == key }) {
-                SidebarGroupHeader(group: g, controller: controller, visible: visible)
+                SidebarGroupHeader(group: g, controller: controller, visible: visible, folder: tab.tag == nil && !tab.network ? tab.url : nil)
                 if !g.collapsed {
                     let items = state.places(g)
                     if items.isEmpty {
@@ -2214,11 +2214,15 @@ private struct SidebarSectionHeader: View {
     }
 }
 
-/// Kullanıcının açtığı başlık: altında ince bir çizgi
+/// Kullanıcının açtığı başlık: altında ince bir çizgi. Klasöre bağlıysa adına tıklayınca o klasör açılır
+/// (satırın kalanı ve ok yine açar / kapar); rengi varsa ad ve çizgi o renkte
 private struct SidebarGroupHeader: View {
     let group: SidebarGroup
     let controller: FilesWindowController
     let visible: [String]
+    /// Sekmede açık klasör (etiket / ağ sayfasında nil)
+    let folder: URL?
+    @State private var titleHover = false
     @State private var sectionDrop = false
     @ObservedObject private var state = FilesSidebarState.shared
     @Environment(\.filesPalette) private var p
@@ -2250,10 +2254,17 @@ private struct SidebarGroupHeader: View {
                             }
                         }
                 } else {
+                    let linked = group.link != nil
                     Text(group.title)
                         .font(.system(size: 11.5, weight: .bold))
-                        .foregroundStyle(p.fg.opacity(0.75))
+                        .underline(linked && titleHover)
+                        .foregroundStyle(tint ?? p.fg.opacity(isCurrent || (linked && titleHover) ? 1 : 0.75))
                         .lineLimit(1)
+                        .contentShape(Rectangle())
+                        .onHover { titleHover = $0 }
+                        .help(linked ? (group.link.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "") : "")
+                        // Bağlı başlık: ada tıklayınca klasör açılır. Bağlı değilse tık satırınkine düşer (aç / kapa)
+                        .gesture(TapGesture().onEnded { openLink() }, including: linked ? .all : .subviews)
                 }
                 Spacer(minLength: 0)
                 if hover && state.editing != group.id {
@@ -2272,7 +2283,7 @@ private struct SidebarGroupHeader: View {
                     .opacity(hover || group.collapsed ? 1 : 0)
             }
             Rectangle()
-                .fill(dropTarget ? p.accent : p.fg.opacity(p.theme == .finder ? 0.12 : 0.14))
+                .fill(dropTarget ? p.accent : (tint?.opacity(0.55) ?? p.fg.opacity(p.theme == .finder ? 0.12 : 0.14)))
                 .frame(height: dropTarget ? 2 : 1)
         }
         .padding(.horizontal, 8)
@@ -2293,8 +2304,29 @@ private struct SidebarGroupHeader: View {
         }
         .sectionReorder(key: group.id.uuidString, isTargeted: $sectionDrop)
         .contextMenu {
+            if let link = state.linkURL(group) {
+                Button(L("Yeni sekmede aç")) {
+                    FilesPlaces.shared.open(SidebarPlace(url: link, title: group.title, symbol: "folder"), in: controller, newTab: true)
+                }
+                Divider()
+            }
             Button(L("Yeniden adlandır")) { state.editing = group.id }
             Button(L("Klasör ekle…")) { state.chooseFolders(for: group.id, window: controller.window) }
+            Button(group.link == nil ? L("Klasöre bağla…") : L("Bağlı klasörü değiştir…")) {
+                state.chooseLink(for: group.id, window: controller.window, start: folder)
+            }
+            if group.link != nil {
+                Button(L("Bağlantıyı kaldır")) { state.setLink(group.id, nil) }
+            }
+            Menu(L("Renk")) {
+                Toggle(L("Renksiz"), isOn: Binding(get: { group.color == nil }, set: { _ in state.setColor(group.id, nil) }))
+                Divider()
+                ForEach(FinderTags.menuOrder, id: \.self) { i in
+                    Toggle(isOn: Binding(get: { group.color == i }, set: { _ in state.setColor(group.id, i) })) {
+                        Label { Text(SidebarGroupColor.name(i)) } icon: { Image(nsImage: SidebarGroupColor.dot(i)) }
+                    }
+                }
+            }
             Divider()
             SectionMoveButtons(key: group.id.uuidString, visible: visible)
             Divider()
@@ -2307,6 +2339,29 @@ private struct SidebarGroupHeader: View {
         guard state.editing == group.id else { return }
         state.rename(group.id, text)
         state.editing = nil
+    }
+
+    private var tint: Color? { SidebarGroupColor.nsColor(group.color).map { Color(nsColor: $0) } }
+
+    /// Sekmede bu başlığın bağlı klasörü mü açık
+    private var isCurrent: Bool {
+        guard let link = group.link, let folder else { return false }
+        return URL(fileURLWithPath: link).fileKey == folder.fileKey
+    }
+
+    /// Ada tıklandı: bağlı klasörü aç. Klasör yoksa (silinmiş, disk takılı değil) başlık açılır / kapanır.
+    /// Çift tıkın ikinci tıkı, bağlı olmayan başlıktaki gibi adı düzenlemeye açar.
+    private func openLink() {
+        guard state.editing != group.id else { return }
+        if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
+            state.editing = group.id
+            return
+        }
+        guard let link = state.linkURL(group) else {
+            state.toggleCollapsed(group.id)
+            return
+        }
+        FilesPlaces.shared.open(SidebarPlace(url: link, title: group.title, symbol: "folder"), in: controller)
     }
 }
 

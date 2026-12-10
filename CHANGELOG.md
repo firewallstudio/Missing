@@ -2,6 +2,11 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.10.3
+
+- Files: a sidebar heading can be linked to a folder (right-click › Link to Folder…). Clicking the heading's name then opens that folder; the arrow and the rest of the row still fold it
+- Files: sidebar headings can be given a color (right-click › Color)
+
 ## 4.10.2
 
 - Files: dragging a tab no longer drags the whole window along, so tabs can be reordered, pulled out into their own window and dropped onto another Files window

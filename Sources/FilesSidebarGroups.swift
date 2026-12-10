@@ -10,6 +10,37 @@ struct SidebarGroup: Codable, Identifiable, Equatable {
     var title: String
     var paths: [String] = []
     var collapsed = false
+    /// Başlığa bağlı klasör: başlığın adına tıklayınca açılır (ok yine açar / kapar)
+    var link: String?
+    /// Başlığın rengi (Finder etiket rengi, 1-7); nil: renksiz
+    var color: Int?
+}
+
+/// Başlık renkleri: Finder etiket renkleriyle aynı sıra ve tonlar
+@MainActor enum SidebarGroupColor {
+    private static var dots: [Int: NSImage] = [:]
+
+    static func nsColor(_ i: Int?) -> NSColor? { i.map { FinderTags.nsColor($0) } }
+
+    /// Rengin sistemdeki adı (kullanıcının etiket adları değil)
+    static func name(_ i: Int) -> String {
+        let labels = NSWorkspace.shared.fileLabels
+        return labels.indices.contains(i) ? labels[i] : FinderTags.name(forColor: i)
+    }
+
+    /// Menü satırındaki renk noktası
+    static func dot(_ i: Int) -> NSImage {
+        if let d = dots[i] { return d }
+        let color = FinderTags.nsColor(i)
+        let d = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { r in
+            color.setFill()
+            NSBezierPath(ovalIn: r.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+        d.isTemplate = false
+        dots[i] = d
+        return d
+    }
 }
 
 @MainActor final class FilesSidebarState: ObservableObject {
@@ -240,6 +271,46 @@ struct SidebarGroup: Codable, Identifiable, Equatable {
         let e = expanded.filter { !$0.hasPrefix(prefix) }
         if e != expanded { expanded = e; Self.d.set(expanded.sorted(), forKey: Self.expandedKey) }
         save()
+    }
+
+    /// Başlığı bir klasöre bağlar (nil: bağlantıyı kaldırır)
+    func setLink(_ id: UUID, _ url: URL?) {
+        guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
+        let path = url?.standardizedFileURL.path
+        guard groups[i].link != path else { return }
+        groups[i].link = path
+        save()
+    }
+
+    func setColor(_ id: UUID, _ color: Int?) {
+        guard let i = groups.firstIndex(where: { $0.id == id }), groups[i].color != color else { return }
+        groups[i].color = color
+        save()
+    }
+
+    /// Başlığın bağlı klasörü (hâlâ varsa)
+    func linkURL(_ g: SidebarGroup) -> URL? {
+        guard let p = g.link, FileManager.default.fileExists(atPath: p) else { return nil }
+        return URL(fileURLWithPath: p)
+    }
+
+    /// Bağlanacak klasörü seçtirir; pencere `start` klasöründe açılır
+    func chooseLink(for id: UUID, window: NSWindow?, start: URL?) {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.allowsMultipleSelection = false
+        p.prompt = L("Bağla")
+        if let current = groups.first(where: { $0.id == id })?.link, FileManager.default.fileExists(atPath: current) {
+            p.directoryURL = URL(fileURLWithPath: current)
+        } else if let start {
+            p.directoryURL = start
+        }
+        let done: (NSApplication.ModalResponse) -> Void = { [weak self] r in
+            guard r == .OK, let u = p.url else { return }
+            self?.setLink(id, u)
+        }
+        if let window { p.beginSheetModal(for: window, completionHandler: done) } else { done(p.runModal()) }
     }
 
     func toggleCollapsed(_ id: UUID) {
