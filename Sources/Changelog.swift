@@ -16,6 +16,20 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.10.4", items: [
+            ("Monitörler: komutu ancak iki kez yazılınca işleyen monitörlerde parlaklık ve ses artık doğru okunuyor ve kaydırıcıya tek dokunuş da uygulanıyor; kaydırıcı hep %50'de görünmüyor",
+             "Monitors: on displays that only act on a command written twice brightness and volume are now read correctly and a single nudge of the slider is applied; the slider no longer sits at 50%"),
+            ("Menü çubuğu paneli: yeni Temizlik bölümü (disk doluluğu ve Temizle, Bellek, Kaldır, Disk kestirmeleri). Ayarlar › Menü Çubuğu'ndan açılır",
+             "Menu bar panel: new Cleanup section (disk usage and shortcuts to Clean, Memory, Uninstall, Disk). Turn it on in Settings › Menu Bar"),
+            ("B-roll: sekiz yeni sade geçiş: Film çözülmesi, Siyahtan geçiş, Odak geçişi, Parlaklık geçişi, Yumuşak silme, Kayarak örtme, Işık tülü, Perde. \"Karışık\" artık bunlardan seçer; flaş, glitch, dönme gibi sert geçişler yalnız elle seçilir",
+             "B-roll: eight new restrained transitions: Film Dissolve, Dip to Black, Focus Pull, Luma Fade, Soft Wipe, Glide Over, Light Veil, Curtain. \"Mixed\" now picks from these; harsh ones such as flash, glitch and spin are only used when you choose them"),
+            ("B-roll: Lüks yazı paketi: ince serif başlıklar, geniş aralıklı etiketler, kıl çizgiler ve yavaş girişlerle 8 tipografi, 3 alt bant ve 1 logo tasarımı; galeride en başta",
+             "B-roll: Luxe title pack: 8 typography, 3 lower-third and 1 logo design with fine serif titles, wide-tracked labels, hairlines and slow entrances; first in the gallery"),
+            ("B-roll efektleri: Yarım ton'da miktar kaydırıcısı artık etkili; Dalgalanma, Nabız ve RGB ayrışma daha belirgin",
+             "B-roll effects: the amount slider now works for Halftone; Ripple, Pulse and RGB Split are more visible"),
+            ("Ekolayzır açıkken boşta daha az işlemci kullanılıyor",
+             "Less CPU use at idle while the equalizer is on"),
+        ]),
         ChangelogEntry(version: "4.10.3", items: [
             ("Dosyalar: kenar çubuğundaki başlık bir klasöre bağlanabilir (sağ tık › Klasöre bağla…). Başlığın adına tıklayınca o klasör açılır; ok ve satırın kalanı yine açar / kapar",
              "Files: a sidebar heading can be linked to a folder (right-click › Link to Folder…). Clicking the heading's name then opens that folder; the arrow and the rest of the row still fold it"),

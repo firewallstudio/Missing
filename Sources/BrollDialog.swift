@@ -262,8 +262,8 @@ struct FilesBrollView: View {
     @ObservedObject var model: FilesBrollModel
     @Environment(\.filesPalette) private var p
 
-    static let columns = 4
-    static let cardWidth: CGFloat = 166
+    static let columns = 5
+    static let cardWidth: CGFloat = 150
     static let gap: CGFloat = 10
     static var gridWidth: CGFloat { CGFloat(columns) * cardWidth + CGFloat(columns - 1) * gap }
 

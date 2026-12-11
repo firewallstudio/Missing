@@ -435,10 +435,13 @@ final class EQState: @unchecked Sendable {
                     for i in 0..<count { o[i * n] = src.0[i * src.1] }
                 } else {
                     let g = state.gain
-                    for i in 0..<count {
-                        var x = Double(src.0[i * src.1]) * g
-                        for k in state.filters[fi].indices { x = state.filters[fi][k].process(x) }
-                        o[i * n] = clip ? Float(max(-1, min(1, x))) : Float(x)   // taşmayı kırp
+                    // Bantlara tek erişimle girilir: her örnekte dizi denetimi (tekillik, erişim) yapılmasın
+                    state.filters[fi].withUnsafeMutableBufferPointer { bands in
+                        for i in 0..<count {
+                            var x = Double(src.0[i * src.1]) * g
+                            for k in 0..<bands.count { x = bands[k].process(x) }
+                            o[i * n] = clip ? Float(max(-1, min(1, x))) : Float(x)   // taşmayı kırp
+                        }
                     }
                 }
                 for i in count..<frames { o[i * n] = 0 }

@@ -2,6 +2,15 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.10.4
+
+- Monitors: on displays that only act on a command written twice brightness and volume are now read correctly and a single nudge of the slider is applied; the slider no longer sits at 50%
+- Menu bar panel: new Cleanup section (disk usage and shortcuts to Clean, Memory, Uninstall, Disk). Turn it on in Settings › Menu Bar
+- B-roll: eight new restrained transitions: Film Dissolve, Dip to Black, Focus Pull, Luma Fade, Soft Wipe, Glide Over, Light Veil, Curtain. "Mixed" now picks from these; harsh ones such as flash, glitch and spin are only used when you choose them
+- B-roll: Luxe title pack: 8 typography, 3 lower-third and 1 logo design with fine serif titles, wide-tracked labels, hairlines and slow entrances; first in the gallery
+- B-roll effects: the amount slider now works for Halftone; Ripple, Pulse and RGB Split are more visible
+- Less CPU use at idle while the equalizer is on
+
 ## 4.10.3
 
 - Files: a sidebar heading can be linked to a folder (right-click › Link to Folder…). Clicking the heading's name then opens that folder; the arrow and the rest of the row still fold it

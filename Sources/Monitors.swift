@@ -47,11 +47,16 @@ private enum DDC {
             t.pause(50_000)
             guard let reply = t.read(count: 12), reply.count >= 8 else { continue }
             // Yanıt: … 0x02 (VCP yanıtı), sonuç, vcp, tür, enYüksekH, enYüksekL, şimdiH, şimdiL …
-            for i in 0..<(reply.count - 7) where reply[i] == 0x02 && reply[i + 2] == vcp && reply[i + 1] == 0 {
+            var answered = false
+            for i in 0..<(reply.count - 7) where reply[i] == 0x02 && reply[i + 2] == vcp {
+                answered = true
+                guard reply[i + 1] == 0 else { continue }
                 let mx = Int(reply[i + 4]) << 8 | Int(reply[i + 5])
                 let cur = Int(reply[i + 6]) << 8 | Int(reply[i + 7])
                 if mx > 0 { return (cur, mx) }
             }
+            // Boş yanıt: monitör isteği görmedi (bazı monitörler tek yazılan isteği yok sayar)
+            if !answered { t.noteNoReply() }
         }
         return nil
     }
@@ -83,7 +88,7 @@ private enum DDC {
                 let loc = IORegistryEntryCreateCFProperty(e, "Location" as CFString, kCFAllocatorDefault, 0)?
                     .takeRetainedValue() as? String
                 if loc == "External", let s = create(kCFAllocatorDefault, e)?.takeRetainedValue() {
-                    out.append(.init(transport: IOAVTransport(s), vendor: last.vendor, product: last.product,
+                    out.append(.init(transport: IOAVTransport(s, model: "\(last.vendor):\(last.product)"), vendor: last.vendor, product: last.product,
                                      serial: last.serial, name: last.name))
                 }
             }
@@ -94,14 +99,33 @@ private enum DDC {
 
 /// Gerçek I2C yolu: IOAVServiceWriteI2C / ReadI2C. Okuma, var olan kod gibi 0 ofsetinden yapılır
 /// (MonitorControl da 0 kullanır; m1ddc kaynak adresini verir).
+///
+/// Çift yazma: bazı monitörler (gerçek donanımda ölçüldü) tek yazılan paketi yok sayar, okuma
+/// isteğine boş yanıt döner, yazma isteğini uygulamaz; aynı paket 50 ms arayla iki kez yazılınca ikisi de çalışır
+/// (MonitorControl de varsayılan olarak iki kez yazar). Tek yazmayla çalışan monitörlerde davranış değişmesin diye
+/// çift yazmaya ancak monitör bir okumaya boş yanıt verince geçilir ve Missing kapanana kadar o model için öyle kalır.
 private final class IOAVTransport: DDCTransport {
     let svc: CFTypeRef
-    init(_ svc: CFTypeRef) { self.svc = svc }
+    /// Üretici:ürün. Çift yazma model başına hatırlanır: liste yeniden taranıp yol yeniden kurulunca ilk komut
+    /// (okuma beklenmeden kaydırıcıya dokunulursa) yine iki kez yazılsın.
+    private let model: String
+    init(_ svc: CFTypeRef, model: String) { self.svc = svc; self.model = model }
+
+    private static let lock = NSLock()
+    private static var doubledModels: Set<String> = []
+
+    func noteNoReply() { Self.lock.lock(); Self.doubledModels.insert(model); Self.lock.unlock() }
 
     func write(source: UInt8, _ packet: [UInt8]) -> Bool {
         guard let w = DDC.write, !packet.isEmpty else { return false }
+        Self.lock.lock(); let twice = Self.doubledModels.contains(model); Self.lock.unlock()
         var p = packet
-        return p.withUnsafeMutableBytes { w(svc, DDC.chip, UInt32(source), $0.baseAddress!, UInt32($0.count)) } == kIOReturnSuccess
+        var ok = false
+        for i in 0..<(twice ? 2 : 1) {
+            if i > 0 { usleep(50_000) }
+            ok = p.withUnsafeMutableBytes { w(svc, DDC.chip, UInt32(source), $0.baseAddress!, UInt32($0.count)) } == kIOReturnSuccess
+        }
+        return ok
     }
 
     func read(count: Int) -> [UInt8]? {

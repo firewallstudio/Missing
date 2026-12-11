@@ -11,6 +11,8 @@ import SwiftUI
 /// Paneldeki bölümler (üst kısım ve güncelleme / izin uyarıları her zaman görünür)
 enum MenuBarSectionID: String, CaseIterable, Identifiable {
     case audio, volume, equalizer, quick, awake, monitors, footer
+    /// 4.10.4: disk doluluğu ve Temizlik bölümlerine kestirmeler. Varsayılan: kapalı (Menü Çubuğu'ndan açılır)
+    case cleanup
 
     var id: String { rawValue }
 
@@ -23,6 +25,7 @@ enum MenuBarSectionID: String, CaseIterable, Identifiable {
         case .awake: return L("Uyanık tut")
         case .monitors: return L("Harici monitörler")
         case .footer: return L("Alt bağlantılar")
+        case .cleanup: return L("Temizlik")
         }
     }
 
@@ -35,6 +38,7 @@ enum MenuBarSectionID: String, CaseIterable, Identifiable {
         case .awake: return KeepAwake.symbol
         case .monitors: return "display.2"
         case .footer: return "link"
+        case .cleanup: return "sparkles"
         }
     }
 
@@ -49,8 +53,12 @@ enum MenuBarSectionID: String, CaseIterable, Identifiable {
         case .awake: return FeatureID.keepAwake.isOn
         case .monitors: return FeatureID.monitors.isOn
         case .footer: return true
+        case .cleanup: return FeatureID.cleanup.isOn
         }
     }
+
+    /// Kayıt yokken açık mı (sonradan eklenen bölümler kapalı başlar)
+    var defaultOn: Bool { self != .cleanup }
 }
 
 /// Hızlı bölümündeki kutucuk kataloğu
@@ -146,7 +154,7 @@ struct MenuBarLayout: Codable, Equatable {
     var audioDevices: [String] = []
 
     static var `default`: MenuBarLayout {
-        MenuBarLayout(sections: MenuBarSectionID.allCases.map { Item(id: $0.rawValue, on: true) },
+        MenuBarLayout(sections: MenuBarSectionID.allCases.map { Item(id: $0.rawValue, on: $0.defaultOn) },
                       tiles: MenuBarTileID.allCases.map { Item(id: $0.rawValue, on: MenuBarTileID.defaultOn.contains($0)) })
     }
 

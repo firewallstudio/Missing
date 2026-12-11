@@ -34,6 +34,13 @@ protocol DDCTransport: AnyObject {
     func pause(_ microseconds: UInt32)
     /// Süre ölçümü için saniye
     var now: TimeInterval { get }
+    /// Monitör bir isteğe boş yanıt verdi (ya da hiç vermedi). Bazı monitörler bir komutu ancak art arda iki kez
+    /// yazılınca işler; gerçek yol bundan sonra her paketi iki kez yazar.
+    func noteNoReply()
+}
+
+extension DDCTransport {
+    func noteNoReply() {}
 }
 
 // MARK: - Paketler
@@ -118,7 +125,10 @@ enum DDCOps {
             guard t.write(source: DDCPacket.defaultSource, req) else { continue }
             t.pause(50_000)           // en az 40 ms (ddcutil), m1ddc 50 ms
             guard let raw = t.read(count: 12) else { continue }
-            guard case .data(let d) = DDCPacket.parseFrame(raw), d.count == 8, d[0] == 0x02, d[2] == vcp else { continue }
+            guard case .data(let d) = DDCPacket.parseFrame(raw), d.count == 8, d[0] == 0x02, d[2] == vcp else {
+                t.noteNoReply()
+                continue
+            }
             if d[1] == 0x01 { sawUnsupported = true; continue }
             guard d[1] == 0x00 else { continue }
             return .value(current: Int(d[6]) << 8 | Int(d[7]), max: Int(d[4]) << 8 | Int(d[5]))
@@ -159,6 +169,7 @@ enum DDCOps {
                 switch DDCPacket.parseFrame(raw) {
                 case .null:
                     out.nulls += 1; anyFrame = true
+                    t.noteNoReply()
                     continue
                 case .invalid:
                     continue

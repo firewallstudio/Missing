@@ -119,6 +119,8 @@ struct BrollSettings: Equatable {
 
 enum BrollTransitionKind: String, CaseIterable, Identifiable, Equatable {
     case cut, dissolve, burn, seamless, whip, zoom, lightLeak, flash, glitch, spin
+    // 4.10.4: sade geçişler (BrollTransitionsLuxe.swift)
+    case filmDissolve, dipBlack, focusPull, lumaFade, softWipe, glide, veil, curtain
 
     var id: String { rawValue }
 
@@ -134,6 +136,14 @@ enum BrollTransitionKind: String, CaseIterable, Identifiable, Equatable {
         case .flash: return L("Flaş")
         case .glitch: return L("Glitch")
         case .spin: return L("Dönme")
+        case .filmDissolve: return L("Film çözülmesi")
+        case .dipBlack: return L("Siyahtan geçiş")
+        case .focusPull: return L("Odak geçişi")
+        case .lumaFade: return L("Parlaklık geçişi")
+        case .softWipe: return L("Yumuşak silme")
+        case .glide: return L("Kayarak örtme")
+        case .veil: return L("Işık tülü")
+        case .curtain: return L("Perde")
         }
     }
 
@@ -149,6 +159,14 @@ enum BrollTransitionKind: String, CaseIterable, Identifiable, Equatable {
         case .flash: return "bolt"
         case .glitch: return "waveform.path"
         case .spin: return "arrow.triangle.2.circlepath"
+        case .filmDissolve: return "circle.righthalf.filled"
+        case .dipBlack: return "moon.fill"
+        case .focusPull: return "camera.aperture"
+        case .lumaFade: return "sun.haze"
+        case .softWipe: return "rectangle.lefthalf.inset.filled"
+        case .glide: return "rectangle.on.rectangle"
+        case .veil: return "sparkle"
+        case .curtain: return "rectangle.split.2x1"
         }
     }
 
@@ -165,16 +183,27 @@ enum BrollTransitionKind: String, CaseIterable, Identifiable, Equatable {
         case .flash: return 0.6
         case .glitch: return 0.5
         case .spin: return 0.6
+        case .filmDissolve: return 1.2
+        case .dipBlack: return 1.0
+        case .focusPull: return 0.9
+        case .lumaFade: return 1.1
+        case .softWipe: return 1.0
+        case .glide: return 0.9
+        case .veil: return 1.1
+        case .curtain: return 0.9
         }
     }
 
     /// Göze batan, arka arkaya gelmemesi gereken geçişler
     var isStrong: Bool {
         switch self {
-        case .burn, .whip, .zoom, .flash, .glitch, .spin: return true
+        case .burn, .whip, .zoom, .flash, .glitch, .spin, .glide, .curtain: return true
         default: return false
         }
     }
+
+    /// Sade takım: uzun eğriler, ışık patlaması ve titreme yok. "Karışık" yalnız bunlardan seçer
+    static let luxe: [BrollTransitionKind] = [.filmDissolve, .focusPull, .lumaFade, .softWipe, .glide, .veil, .curtain, .dipBlack]
 
     /// Hız eğrisiyle hızlanarak girilmesi yakışan geçişler
     var isEnergetic: Bool {
@@ -186,7 +215,7 @@ enum BrollTransitionKind: String, CaseIterable, Identifiable, Equatable {
 
     /// Diyalogdaki ve açılır penceredeki sıra
     static var gallery: [BrollTransitionKind] {
-        [.dissolve, .burn, .seamless, .whip, .zoom, .lightLeak, .flash, .glitch, .spin, .cut]
+        luxe + [.dissolve, .seamless, .lightLeak, .burn, .zoom, .whip, .flash, .glitch, .spin, .cut]
     }
 }
 

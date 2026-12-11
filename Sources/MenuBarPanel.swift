@@ -231,6 +231,13 @@ struct MenuBarView: View {
         case .awake: awakeSection
         case .monitors: PanelMonitorSection(monitors: monitors)
         case .footer: footer
+        case .cleanup:
+            PanelCleanupSection { target in
+                run {
+                    CleanupController.shared.section = target
+                    actions.openSettings(.cleanup)
+                }
+            }
         }
     }
 
@@ -670,6 +677,91 @@ struct MenuBarView: View {
 }
 
 /// Üstüne gelince hafifçe aydınlanan satır
+// MARK: - Temizlik bölümü
+
+/// Panelde "Temizlik": başlangıç diskinin doluluğu ve Temizlik sayfasının bölümlerine kestirmeler.
+/// Panelden hiçbir şey silinmez; düğmeler Ayarlar › Temizlik'i o bölümde açar.
+struct PanelCleanupSection: View {
+    /// Seçilen bölümü aç (önizlemede hiçbir şey yapmaz)
+    let open: (CleanupSection) -> Void
+
+    private struct Disk: Equatable {
+        var name: String
+        var free: Int64
+        var total: Int64
+        var used: Double { total > 0 ? min(1, max(0, 1 - Double(free) / Double(total))) : 0 }
+    }
+
+    @State private var disk: Disk?
+    private static let shortcuts: [CleanupSection] = [.clean, .memory, .uninstall, .analyze]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(LUpper(L("Temizlik")))
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white.opacity(0.45))
+                .padding(.leading, 4)
+            VStack(alignment: .leading, spacing: 9) {
+                if let d = disk {
+                    Button { open(.status) } label: { diskRow(d) }
+                        .buttonStyle(.plain)
+                        .help(L("Sistem durumu"))
+                }
+                HStack(spacing: 6) {
+                    ForEach(Self.shortcuts) { s in
+                        Button { open(s) } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: s.icon).font(.system(size: 13, weight: .semibold)).frame(height: 16)
+                                Text(s.shortTitle).font(.system(size: 10.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(MenuRowStyle(radius: 10))
+                        .help(s.title)
+                    }
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+        }
+        .onAppear { disk = Self.readDisk() }
+    }
+
+    private func diskRow(_ d: Disk) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "internaldrive.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                Text(d.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(L("%@ boş", ByteCountFormatter.string(fromByteCount: d.free, countStyle: .file)))
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.12))
+                    Capsule().fill(d.used > 0.9 ? Brand.red : Color.white.opacity(0.75))
+                        .frame(width: max(4, g.size.width * d.used))
+                }
+            }
+            .frame(height: 4)
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// Başlangıç diski: ad, boş alan (silinebilir önbellekler dahil, Finder'ın gösterdiği) ve toplam
+    private static func readDisk() -> Disk? {
+        let keys: Set<URLResourceKey> = [.volumeLocalizedNameKey, .volumeAvailableCapacityForImportantUsageKey,
+                                         .volumeAvailableCapacityKey, .volumeTotalCapacityKey]
+        guard let v = try? URL(fileURLWithPath: "/").resourceValues(forKeys: keys), let total = v.volumeTotalCapacity, total > 0
+        else { return nil }
+        let free = v.volumeAvailableCapacityForImportantUsage ?? Int64(v.volumeAvailableCapacity ?? 0)
+        return Disk(name: v.volumeLocalizedName ?? L("Disk"), free: free, total: Int64(total))
+    }
+}
+
 struct MenuRowStyle: ButtonStyle {
     var radius: CGFloat = 9
 

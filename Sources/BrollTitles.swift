@@ -423,15 +423,23 @@ enum BrollTitleCatalog {
 
     /// Kit tasarımları, katalog sırasıyla
     static var designs: [BrollTitleDesign] {
-        BrollTitleKitDesigns.all + BrollTitlePackType.designs + BrollTitlePackLower.designs + BrollTitlePackLogo.designs
+        BrollTitlePackLuxe.designs + BrollTitleKitDesigns.all + BrollTitlePackType.designs + BrollTitlePackLower.designs
+            + BrollTitlePackLogo.designs
     }
 
     private static func built() -> (presets: [BrollTitlePreset], byID: [String: BrollTitleDesign]) {
         lock.lock(); defer { lock.unlock() }
         if let c = cache { return c }
         var byID: [String: BrollTitleDesign] = [:]
-        var order: [BrollTitlePreset] = BrollTitleClassic.allCases.map(BrollTitlePreset.init)
-        for d in designs + extra {
+        // Sıra: Lüks paket (her kategorinin başında), klasikler, kit, paketler
+        var order: [BrollTitlePreset] = []
+        for d in BrollTitlePackLuxe.designs where byID[d.id] == nil && BrollTitleClassic(rawValue: d.id) == nil {
+            byID[d.id] = d
+            order.append(BrollTitlePreset(id: d.id))
+        }
+        let lead = Set(byID.keys)
+        order += BrollTitleClassic.allCases.map(BrollTitlePreset.init)
+        for d in designs + extra where !lead.contains(d.id) {
             guard byID[d.id] == nil, BrollTitleClassic(rawValue: d.id) == nil else {
                 // Tekrarlanan kimlik: ilki kalır (yalnız hata ayıklama derlemesinde uyarı; lint `names` işi de bulur)
                 #if DEBUG

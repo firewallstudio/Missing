@@ -268,6 +268,14 @@ enum BrollTransitions {
         case .flash: out = flash(a, b, p, canvas)
         case .glitch: out = glitch(a, b, p, canvas, variant, frame)
         case .spin: out = spin(a, b, p, canvas, variant)
+        case .filmDissolve: out = filmDissolve(a, b, p, canvas)
+        case .dipBlack: out = dipBlack(a, b, p, canvas)
+        case .focusPull: out = focusPull(a, b, p, canvas)
+        case .lumaFade: out = lumaFade(a, b, p, canvas)
+        case .softWipe: out = softWipe(a, b, p, canvas, variant)
+        case .glide: out = glide(a, b, p, canvas, variant)
+        case .veil: out = veil(a, b, p, canvas)
+        case .curtain: out = curtain(a, b, p, canvas, variant)
         }
         return out.cropped(to: rect)
     }

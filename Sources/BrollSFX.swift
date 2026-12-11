@@ -115,6 +115,11 @@ enum BrollSFX {
         case .flash: return .flash
         case .glitch: return .glitch
         case .spin: return .swirl
+        // Sade geçişler: yumuşak, kısa sesler; siyahtan geçiş sessiz
+        case .filmDissolve, .focusPull: return .breath
+        case .lumaFade, .veil: return .shimmer
+        case .softWipe, .glide, .curtain: return .whoosh
+        case .dipBlack: return nil
         }
     }
 

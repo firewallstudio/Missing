@@ -33,10 +33,11 @@ struct BrollItem {
 }
 
 enum BrollAutoEdit {
-    static let soft: [BrollTransitionKind] = [.dissolve, .seamless, .lightLeak]
-    static let strong: [BrollTransitionKind] = [.burn, .whip, .zoom, .flash, .glitch, .spin]
-    /// İmza geçişler: her tur bunların hepsi birer kez çıkar (sıra karışık)
-    static let signature: [BrollTransitionKind] = [.burn, .whip, .zoom, .glitch, .spin, .seamless, .lightLeak, .flash]
+    static let soft: [BrollTransitionKind] = [.filmDissolve, .focusPull, .lumaFade, .veil, .softWipe]
+    static let strong: [BrollTransitionKind] = [.glide, .curtain]
+    /// İmza geçişler: her tur bunların hepsi birer kez çıkar (sıra karışık). 4.10.4: sade takım; flaş, glitch,
+    /// dönme, hızlı kaydırma gibi sert geçişler artık yalnız elle seçilir
+    static let signature: [BrollTransitionKind] = [.filmDissolve, .focusPull, .lumaFade, .softWipe, .glide, .veil, .curtain]
     /// Bütün ekranı bozan sert geçişler: ikisi yan yana gelmez
     static let harsh: Set<BrollTransitionKind> = [.flash, .glitch]
 
@@ -83,16 +84,16 @@ enum BrollAutoEdit {
         for _ in 0..<max(0, count) {
             if deck.isEmpty {
                 breatherDue = !out.isEmpty && rng.unit() < 0.5
-                deck = playable(after: breatherDue ? .dissolve : out.last, run: breatherDue ? 0 : strongRun)
+                deck = playable(after: breatherDue ? .dipBlack : out.last, run: breatherDue ? 0 : strongRun)
             }
             var pick: BrollTransitionKind
             if breatherDue {
-                pick = rng.unit() < 0.3 ? .cut : .dissolve
-                if pick == out.last { pick = pick == .cut ? .dissolve : .cut }
+                pick = rng.unit() < 0.3 ? .cut : .dipBlack
+                if pick == out.last { pick = pick == .cut ? .dipBlack : .cut }
                 breatherDue = false
             } else if let i = choose() {
                 pick = deck.remove(at: i)
-            } else if let k = [BrollTransitionKind.seamless, .lightLeak].first(where: fits) {
+            } else if let k = [BrollTransitionKind.filmDissolve, .focusPull].first(where: fits) {
                 pick = k                               // destede uyan yoksa yumuşak bir imza
             } else if out.last != .dissolve {
                 pick = .dissolve

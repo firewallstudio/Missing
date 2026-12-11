@@ -804,7 +804,10 @@ private enum FX {
                 .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.35])
             let lifted = matrix(dots, r: CIVector(x: 0.85, y: 0, z: 0, w: 0), g: CIVector(x: 0, y: 0.85, z: 0, w: 0),
                                 b: CIVector(x: 0, y: 0, z: 0.85, w: 0), bias: CIVector(x: 0.03, y: 0.03, z: 0.04, w: 0))
-            return fit(lifted.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: colour]))
+            // Miktar yalnız nokta boyunu değil efektin ağırlığını da belirler (küçük tuvalde nokta boyu alt sınıra
+            // dayanıyor, kaydırıcı hiçbir şey değiştirmiyordu)
+            return mix(img, fit(lifted.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: colour])),
+                       min(1, 0.3 + a))
         case .comic:
             return mix(img, fit(src.applyingFilter("CIComicEffect")), a)
         case .posterize:
@@ -887,7 +890,7 @@ private enum FX {
             let drift = CGFloat(e.ts) * period * 0.45
             let disp = tex.transformed(by: CGAffineTransform(scaleX: k, y: k).concatenating(CGAffineTransform(translationX: drift, y: drift * 0.7)))
             let out = src.applyingFilter("CIDisplacementDistortion", parameters: ["inputDisplacementImage": disp,
-                                                                                  kCIInputScaleKey: 0.3 * e.ref * CGFloat(a)])
+                                                                                  kCIInputScaleKey: 0.7 * e.ref * CGFloat(a)])
             return fit(out)
         default:
             return img
@@ -928,7 +931,7 @@ private enum FX {
         let w = area.width, h = area.height
         switch k {
         case .rgbSplit:
-            return rgbShift(img, src, area: area, dx: 0.018 * e.ref * CGFloat(a), dy: 0.003 * e.ref * CGFloat(a))
+            return rgbShift(img, src, area: area, dx: 0.03 * e.ref * CGFloat(a), dy: 0.005 * e.ref * CGFloat(a))
         case .glitch:
             return glitch(img, src, e)
         case .vhs:
@@ -1183,7 +1186,7 @@ private enum FXMotion {
         case .pulse:
             // Dakikada 120 vuruş: her vuruşta kısa bir büyüme
             let ph = (e.ts * 2).truncatingRemainder(dividingBy: 1)
-            p.s = 1 + 0.09 * a * exp(-ph * 7) * min(1, ph * 30 + 0.2)
+            p.s = 1 + 0.16 * a * exp(-ph * 7) * min(1, ph * 30 + 0.2)
         case .swing:
             p.rot = (7 * .pi / 180) * a * sin(2 * .pi * e.ts / 1.8)
         case .bounceIn:
