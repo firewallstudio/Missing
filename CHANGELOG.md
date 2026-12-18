@@ -2,6 +2,13 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.10.5
+
+- Files preview: pinch to zoom in Word, Excel, presentation, text and PDF previews
+- Files preview: new Mini Window button; images, videos, PDFs and documents open in a separate resizable window that stays on top (it doesn't fall behind other apps, and video keeps playing)
+- New document editor: the pencil in the preview opens Word (docx, doc), RTF, ODT, plain text, CSV and Excel (xlsx) files for editing. In Excel files only the changed cells are written; formatting and other sheets are kept
+- Files preview: after coming back from another app and clicking the preview, Space closes it again
+
 ## 4.10.4
 
 - Monitors: on displays that only act on a command written twice brightness and volume are now read correctly and a single nudge of the slider is applied; the slider no longer sits at 50%

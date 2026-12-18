@@ -419,7 +419,7 @@ struct VideoSentRequests {
 /// Missing'in Dock'ta (normal uygulama) durup durmayacağı: Dosyalar penceresi ya da düzenleyici açıkken durur
 enum VideoDockPresence {
     static func wantsRegular(filesWindows: Int, editors: Int) -> Bool { filesWindows > 0 || editors > 0 }
-    @MainActor static var openEditors: () -> Int = { FilesMediaEditor.editors.count }
+    @MainActor static var openEditors: () -> Int = { FilesMediaEditor.editors.count + FilesDocEditor.openCount }
 }
 
 // MARK: - Kaydedince

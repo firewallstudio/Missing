@@ -48,6 +48,8 @@ struct FilesPreviewInfo {
     let editable: Bool
     /// Çok sayfalı PDF'in sayfa sayısı (kendi görünümümüz: yanda sayfa şeridi); değilse 0
     let pdfPages: Int
+    /// Yazı / tablo belgesi: başlıkta kalem, belge düzenleyicide açar
+    let docEditable: Bool
 
     enum Media { case none, image, animated, video }
 
@@ -67,6 +69,7 @@ struct FilesPreviewInfo {
         renderable = Self.canRender(type, isDirectory: dir, isPackage: pkg)
         editable = !dir && (type?.conforms(to: .audiovisualContent) ?? false) && !(type?.conforms(to: .m3uPlaylist) ?? false)
         app = isFolder ? nil : NSWorkspace.shared.urlForApplication(toOpen: url)
+        docEditable = !isFolder && FilesDocKind.of(url) != nil
 
         var dims: String?
         var natural: NSSize?
@@ -104,8 +107,12 @@ struct FilesPreviewInfo {
                 natural = NSSize(width: 560, height: 220)
             } else if t.conforms(to: .audiovisualContent) {
                 natural = NSSize(width: 960, height: 540)
-            } else if t.conforms(to: .text) || t.conforms(to: .compositeContent) {
-                natural = NSSize(width: 760, height: 900)   // sayfa gibi
+            } else if t.conforms(to: .spreadsheet) || ["csv", "tsv", "xlsx", "xls", "numbers"].contains(url.pathExtension.lowercased()) {
+                natural = NSSize(width: 1100, height: 720)  // tablo: geniş
+            } else if t.conforms(to: .presentation) {
+                natural = NSSize(width: 1024, height: 640)
+            } else if t.conforms(to: .text) || t.conforms(to: .compositeContent) || ["doc", "docx", "odt", "pages"].contains(url.pathExtension.lowercased()) {
+                natural = NSSize(width: 820, height: 1000)  // sayfa gibi
             } else {
                 natural = NSSize(width: 900, height: 640)
             }
@@ -247,6 +254,10 @@ struct FilesPreviewActions {
     var edit: () -> Void = {}
     /// Fotoğrafı işaretle
     var markup: () -> Void = {}
+    /// Mini pencere: hep üstte kalan, boyutlandırılabilir ayrı pencerede aç
+    var popOut: () -> Void = {}
+    /// Yazı / tablo belgesini düzenleyicide aç
+    var editDocument: () -> Void = {}
 }
 
 // MARK: Ölçüler
@@ -296,12 +307,15 @@ final class FilesPreviewWindow: NSPanel {
     var scrollPansVideo: (NSEvent) -> Bool = { _ in false }
     /// Sol tuşa basıldı (sürükleme başlıyor olabilir)
     var onLeftMouseDown: (() -> Void)?
+    /// Quick Look içeriğinde iki parmakla yakınlaştırma (Word / Excel / sunum / metin); işlendiyse true
+    var magnifyContent: (NSEvent) -> Bool = { _ in false }
 
     override var canBecomeKey: Bool { markupActive }
     override var canBecomeMain: Bool { false }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .scrollWheel, scrollPansVideo(event) { return }
+        if event.type == .magnify || event.type == .smartMagnify, magnifyContent(event) { return }
         if event.type == .leftMouseDown { onLeftMouseDown?() }
         if !markupActive, event.type == .leftMouseDown, event.clickCount == 2, doubleClickResetsZoom(event.locationInWindow) {
             return
@@ -947,7 +961,9 @@ final class FilesPreviewRootView: NSView {
             zoom: { [weak self] in self?.toggleZoom() },
             share: { [weak self] r in self?.share(from: r) },
             edit: { [weak self] in self?.editCurrent() },
-            markup: { [weak self] in self?.beginMarkup() })
+            markup: { [weak self] in self?.beginMarkup() },
+            popOut: { [weak self] in self?.popOut() },
+            editDocument: { [weak self] in self?.editDocument() })
         let p = FilesPreviewWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 520),
                                    styleMask: [.titled, .resizable, .fullSizeContentView, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
@@ -979,7 +995,14 @@ final class FilesPreviewRootView: NSView {
             return c
         }
         p.onDoubleClickContent = { [weak self] in self?.openCurrent() }
-        p.onLeftMouseDown = { [weak self] in self?.trackPress() }
+        p.onLeftMouseDown = { [weak self] in
+            self?.trackPress()
+            self?.reclaimKey()
+        }
+        p.magnifyContent = { [weak r] e in
+            guard let ql = r?.ql, !ql.isHidden, ql.convert(ql.bounds, to: nil).contains(e.locationInWindow) else { return false }
+            return FilesContentZoom.magnify(ql, e)
+        }
         // Büyütülmüş resimde çift tık önce sığdırır (açmaz)
         p.doubleClickResetsZoom = { [weak r] pt in
             if let v = r?.playerView, v.isZoomed, !v.isHidden, v.convert(v.bounds, to: nil).contains(pt) {
@@ -1266,6 +1289,37 @@ final class FilesPreviewRootView: NSView {
         refit(force: true)
     }
 
+    /// Önizlemeye tıklandı: Missing arkadaysa (başka uygulamadan dönülmüş) öne gelsin, Dosyalar penceresi anahtar olsun
+    /// ki Space / Esc / oklar yine çalışsın (önizleme hiç anahtar olmaz; tık uygulamayı kendiliğinden öne getirmez)
+    private func reclaimKey() {
+        guard let host, panel?.markupActive != true, !closing else { return }
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        if !host.isKeyWindow { host.makeKey() }
+    }
+
+    /// Mini pencere: gösterilen öğe hep üstte kalan ayrı pencerede (video kaldığı yerden sürer); önizleme kapanır
+    func popOut() {
+        guard let info = model.info, info.renderable, !info.isFolder else { NSSound.beep(); return }
+        endMarkup()
+        var handed: AVPlayer?
+        if info.media == .video, let p = player {
+            handed = p
+            player = nil
+            root?.playerView.player = nil
+        }
+        let frame = panel?.isVisible == true ? panel?.frame : nil
+        let screen = panel.flatMap { $0.isVisible ? Self.screen(of: $0) : nil } ?? host?.screen
+        close(animated: false)
+        FilesMiniWindows.open(info, player: handed, from: frame, screen: screen)
+    }
+
+    /// Kalem: yazı / tablo belgesi düzenleyicide
+    func editDocument() {
+        guard let u = model.current, model.info?.docEditable == true else { return }
+        close(animated: false)
+        FilesDocEditor.open(u)
+    }
+
     private func openCurrent() {
         guard let u = model.current else { return }
         let open = opener
@@ -1449,6 +1503,13 @@ final class FilesPreviewRootView: NSView {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             MainActor.assumeIsolated {
                 // Paylaş menüsü açıksa Esc yalnız menüyü kapatır (menünün kendi izleyicisi)
+                if let self, self.isVisible, e.keyCode == 49, self.model.markup == nil,
+                   e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                   e.window === self.host || e.window === self.panel,
+                   !(self.host?.firstResponder is NSText), self.controller?.browser.isTypeSelecting != true {
+                    self.requestClose()
+                    return nil
+                }
                 guard let self, self.isVisible, e.keyCode == 53, !FilesContextMenu.shared.isOpen,
                       !(self.model.markup != nil && e.window === self.panel),   // işaretlerken panelde Esc tuvalin
                       e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
@@ -1562,6 +1623,7 @@ struct FilesPreviewChrome: View {
         let multi = model.urls.count > 1
         // Düzenle (makas) bir simge düğmesi daha
         let arrows: CGFloat = (multi ? 64 : 0) + (model.info?.editable == true ? 34 : 0) + (model.info?.media == .image ? 34 : 0)
+            + (model.info?.docEditable == true ? 34 : 0) + (model.info?.renderable == true ? 34 : 0)
         let counter: CGFloat = multi ? 40 : 0
         let open = openTextWidth
         let full: CGFloat, compact: CGFloat
@@ -1680,6 +1742,26 @@ struct FilesPreviewChrome: View {
         }
     }
 
+    /// Yazı / tablo belgesi: kalem, belge düzenleyicide açar
+    @ViewBuilder private var docEditButton: some View {
+        if model.info?.docEditable == true {
+            Button(action: actions.editDocument) { Image(systemName: "square.and.pencil") }
+                .buttonStyle(FilesPreviewIconButtonStyle(p: p))
+                .help(L("Düzenle"))
+                .accessibilityLabel(L("Düzenle"))
+        }
+    }
+
+    /// Mini pencere: hep üstte kalan ayrı pencere
+    @ViewBuilder private var popOutButton: some View {
+        if model.info?.renderable == true, model.markup == nil {
+            Button(action: actions.popOut) { Image(systemName: "pip.enter") }
+                .buttonStyle(FilesPreviewIconButtonStyle(p: p))
+                .help(L("Mini pencerede aç (hep üstte)"))
+                .accessibilityLabel(L("Mini pencerede aç"))
+        }
+    }
+
     /// Fotoğraf (tek kareli bitmap): işaretle
     @ViewBuilder private var markupButton: some View {
         if model.info?.media == .image {
@@ -1728,8 +1810,10 @@ struct FilesPreviewChrome: View {
             .layoutPriority(1)
             navigation(level)
             editButton
+            docEditButton
             markupButton
             if level != .minimal {
+                popOutButton
                 zoomButton
                 shareButton
             }
@@ -1765,8 +1849,12 @@ struct FilesPreviewChrome: View {
             .layoutPriority(1)
             navigation(level)
             editButton
+            docEditButton
             markupButton
-            if level != .minimal { shareButton }
+            if level != .minimal {
+                popOutButton
+                shareButton
+            }
             openButton(level)
             }
         }
@@ -1802,8 +1890,12 @@ struct FilesPreviewChrome: View {
                 }
                 navigation(level)
                 editButton
+                docEditButton
                 markupButton
-                if level != .minimal { shareButton }
+                if level != .minimal {
+                    popOutButton
+                    shareButton
+                }
                 openButton(level)
                 }
             }

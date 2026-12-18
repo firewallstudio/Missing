@@ -16,6 +16,16 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.10.5", items: [
+            ("Dosyalar önizlemesi: Word, Excel, sunum, metin ve PDF önizlemelerinde iki parmakla yakınlaştırma",
+             "Files preview: pinch to zoom in Word, Excel, presentation, text and PDF previews"),
+            ("Dosyalar önizlemesi: yeni Mini pencere düğmesi; resim, video, PDF ve belgeler boyutlandırılabilir, hep üstte kalan ayrı bir pencerede açılır (başka uygulamaya geçince arkaya düşmez, video kaldığı yerden sürer)",
+             "Files preview: new Mini Window button; images, videos, PDFs and documents open in a separate resizable window that stays on top (it doesn't fall behind other apps, and video keeps playing)"),
+            ("Yeni belge düzenleyicisi: önizlemedeki kalemle Word (docx, doc), RTF, ODT, düz metin, CSV ve Excel (xlsx) dosyaları açılıp düzenlenir. Excel'de yalnız değiştirilen hücreler yazılır; biçimler ve diğer sayfalar korunur",
+             "New document editor: the pencil in the preview opens Word (docx, doc), RTF, ODT, plain text, CSV and Excel (xlsx) files for editing. In Excel files only the changed cells are written; formatting and other sheets are kept"),
+            ("Dosyalar önizlemesi: başka uygulamadan dönüp önizlemeye tıklayınca Space önizlemeyi yine kapatıyor",
+             "Files preview: after coming back from another app and clicking the preview, Space closes it again"),
+        ]),
         ChangelogEntry(version: "4.10.4", items: [
             ("Monitörler: komutu ancak iki kez yazılınca işleyen monitörlerde parlaklık ve ses artık doğru okunuyor ve kaydırıcıya tek dokunuş da uygulanıyor; kaydırıcı hep %50'de görünmüyor",
              "Monitors: on displays that only act on a command written twice brightness and volume are now read correctly and a single nudge of the slider is applied; the slider no longer sits at 50%"),
