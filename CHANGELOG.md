@@ -2,6 +2,11 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.10.6
+
+- The mini window is easy to move: drag it by its top edge, anywhere on an image, or anywhere on a video except the playback controls
+- Files preview and mini window: pinch to zoom now works whenever the pointer is over the preview (the gesture was going to the Files window instead)
+
 ## 4.10.5
 
 - Files preview: pinch to zoom in Word, Excel, presentation, text and PDF previews

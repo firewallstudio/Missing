@@ -770,6 +770,7 @@ final class FilesPreviewRootView: NSView {
     private var opener: (URL) -> Void = { NSWorkspace.shared.open($0) }
     private var hostObservers: [NSObjectProtocol] = []
     private var keyMonitor: Any?
+    private var gestureMonitor: Any?
     private var themeWatch: AnyCancellable?
     private var throttle: DispatchWorkItem?
     private var pending: (urls: [URL], index: Int)?
@@ -1519,11 +1520,50 @@ final class FilesPreviewRootView: NSView {
                 return nil
             }
         }
+        gestureMonitor = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .smartMagnify]) { [weak self] e in
+            MainActor.assumeIsolated {
+                let handled = self?.routeGesture(e) == true
+                if e.phase == .began || e.type == .smartMagnify, let self, self.isVisible {
+                    let w = e.window === self.panel ? "önizleme" : e.window === self.host ? "Dosyalar" : e.window == nil ? "yok" : "başka"
+                    Diag.note("önizlemede kıstırma: olayın penceresi \(w), yönlendirildi: \(handled ? "evet" : "hayır")")
+                }
+                return handled ? nil : e
+            }
+        }
     }
 
     private func removeKeyMonitor() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        if let gestureMonitor { NSEvent.removeMonitor(gestureMonitor) }
+        gestureMonitor = nil
+    }
+
+    /// Önizleme anahtar pencere olmadığı için kıstırma çoğu zaman ona değil Dosyalar penceresine gidiyor: işaretçi
+    /// önizlemenin üstündeyse hareketi içeriğe (resim, video, PDF, Word / Excel / metin) biz uygularız
+    private func routeGesture(_ e: NSEvent) -> Bool {
+        guard isVisible, let panel, let root, panel.isVisible, e.window !== panel, model.markup == nil else { return false }
+        let mouse = NSEvent.mouseLocation
+        guard panel.frame.contains(mouse) else { return false }
+        let p = panel.convertPoint(fromScreen: mouse)
+        func over(_ v: NSView) -> Bool { !v.isHiddenOrHasHiddenAncestor && v.convert(v.bounds, to: nil).contains(p) }
+        let smart = e.type == .smartMagnify
+        if over(root.zoomView), root.zoomView.imageView.image != nil {
+            let z = root.zoomView
+            let at = z.convert(p, from: nil)
+            if smart { if z.zoom.isZoomed { z.reset() } else { z.zoom(by: 2, at: at) } }
+            else { z.zoom(by: 1 + e.magnification, at: at) }
+            return true
+        }
+        if over(root.playerView), root.playerView.player != nil {
+            let v = root.playerView
+            if smart { if v.isZoomed { v.resetZoom() } else { v.zoom(to: 2, atWindowPoint: p) } }
+            else { v.zoom(to: v.magnification * (1 + e.magnification), atWindowPoint: p) }
+            return true
+        }
+        if over(root.pdfBox) { return FilesContentZoom.magnify(root.pdfBox, e, at: p) }
+        if over(root.ql) { return FilesContentZoom.magnify(root.ql, e, at: p) }
+        return false
     }
 
     // MARK: NSWindowDelegate

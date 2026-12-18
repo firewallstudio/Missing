@@ -16,6 +16,12 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.10.6", items: [
+            ("Mini pencere kolay taşınıyor: üst kısmından, resimde her yerinden, videoda alttaki oynatma denetimleri dışında her yerinden tutup sürükleyebilirsin",
+             "The mini window is easy to move: drag it by its top edge, anywhere on an image, or anywhere on a video except the playback controls"),
+            ("Dosyalar önizlemesi ve mini pencere: iki parmakla yakınlaştırma artık işaretçi önizlemenin üstündeyken çalışıyor (hareket önizleme yerine Dosyalar penceresine gidiyordu)",
+             "Files preview and mini window: pinch to zoom now works whenever the pointer is over the preview (the gesture was going to the Files window instead)"),
+        ]),
         ChangelogEntry(version: "4.10.5", items: [
             ("Dosyalar önizlemesi: Word, Excel, sunum, metin ve PDF önizlemelerinde iki parmakla yakınlaştırma",
              "Files preview: pinch to zoom in Word, Excel, presentation, text and PDF previews"),
