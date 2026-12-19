@@ -1028,6 +1028,17 @@ import Quartz
 class FilesHoverTable: NSTableView {
     private var hoverRow = -1
 
+    // Sürükleme sürerken ⌘Tab macOS'a geçer (OwnDrag)
+    override func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        super.draggingSession(session, willBeginAt: screenPoint)
+        OwnDrag.began()
+    }
+
+    override func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        super.draggingSession(session, endedAt: screenPoint, operation: operation)
+        OwnDrag.ended()
+    }
+
     /// Pencere anahtar değilken de ilk tık seçsin / sürüklesin (FilesClickThrough.swift)
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private var tracking: NSTrackingArea?
@@ -1288,6 +1299,17 @@ final class FilesRowView: NSTableRowView {
 
 final class FilesCollectionView: NSCollectionView {
     weak var owner: FilesBrowser?
+
+    // Sürükleme sürerken ⌘Tab macOS'a geçer (OwnDrag)
+    override func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        super.draggingSession(session, willBeginAt: screenPoint)
+        OwnDrag.began()
+    }
+
+    override func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        super.draggingSession(session, endedAt: screenPoint, operation: operation)
+        OwnDrag.ended()
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private var hoverPath: IndexPath?

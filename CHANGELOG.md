@@ -2,6 +2,10 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.10.9
+
+- ⌘Tab opens while you drag something in Files: macOS's switcher appears during the drag so you can drop the file into another app; after the drop ⌘Tab is Missing's again
+
 ## 4.10.8
 
 - ⌘Tab now opens even when an app locks the keyboard (secure input): Missing keeps ⌘Tab as a system hotkey. While the lock lasts, Tab, ⇧Tab, arrows, Esc and Return work in the panel

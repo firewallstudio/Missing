@@ -733,6 +733,33 @@ final class TapThreadLoop: @unchecked Sendable {
 /// Yakalayıcının kendisi (devre dışı kalırsa yakalayıcı iş parçacığından geri açılır)
 nonisolated(unsafe) var gSwitcherTap: CFMachPort?
 
+/// Dosyalar'dan kendi sürüklememiz sürüyor (yakalayıcı iş parçacığı okur)
+nonisolated(unsafe) var gOwnDragActive = false
+
+/// Dosyalar'dan bir şey sürüklenirken AppKit ana iş parçacığını sürükleme döngüsünde tutar: ⌘Tab paneli bırakılana
+/// kadar açılamaz, macOS'unki de kapalı olduğu için hiçbir şey açılmazdı. Sürükleme sürerken ⌘Tab macOS'a geçer
+/// (yakalayıcı Tab'ı geçirir; macOS'un değiştiricisiyle sürüklenen dosya başka uygulamaya bırakılabilir), bırakılınca
+/// Missing geri alır.
+@MainActor enum OwnDrag {
+    private static var handed = false
+
+    static func began() {
+        gOwnDragActive = true
+        // Güvenli giriş sürerken ⌘Tab ya zaten macOS'ta ya da sistem kısayolu yedeğinde: dokunma
+        guard gSwitcher?.isRunning == true, Profile.cmd.enabled, !Switcher.nativeCmdTabOn, !SecureHotkeys.shared.isOn
+        else { return }
+        setNativeCommandTab(true)
+        handed = true
+    }
+
+    static func ended() {
+        gOwnDragActive = false
+        guard handed else { return }
+        handed = false
+        if !Switcher.nativeCmdTabOn, !SecureHotkeys.shared.isOn { gSwitcher?.applyNative() }
+    }
+}
+
 /// Yakalayıcı kendi iş parçacığında çalışır; olayı ana iş parçacığına sorar ve kısa süre bekler.
 /// Ana iş parçacığı meşgulse (ör. Dosyalar'dan sürükleme sürerken AppKit onu kendi döngüsünde tutar)
 /// olay beklemeden geçer: yoksa sistem bütün klavye olaylarını bekletir ve sürükleme ⌘ / ⌥'ye basınca biter.
@@ -751,6 +778,8 @@ let tapCallback: CGEventTapCallBack = { _, type, event, _ in
     if type == .flagsChanged { OptionZoom.flagsChanged(event.flags) }
     let code = event.getIntegerValueField(.keyboardEventKeycode)
     let flags = event.flags
+    // Kendi sürüklememiz sürüyor: ana iş parçacığı yanıt veremez, Tab macOS'un ⌘Tab'ına gider (OwnDrag)
+    if gOwnDragActive, type == .keyDown || type == .keyUp, code == 48 { return pass }
     if Thread.isMainThread {
         return MainActor.assumeIsolated { handleTapEvent(type, code, flags, event) } ? nil : pass
     }

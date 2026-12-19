@@ -16,6 +16,10 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.10.9", items: [
+            ("Dosyalar'da bir şey sürüklerken ⌘Tab açılıyor: sürükleme sürerken macOS'un değiştiricisi çıkar, dosyayı başka bir uygulamaya bırakabilirsin; bırakınca ⌘Tab yeniden Missing'in",
+             "⌘Tab opens while you drag something in Files: macOS's switcher appears during the drag so you can drop the file into another app; after the drop ⌘Tab is Missing's again"),
+        ]),
         ChangelogEntry(version: "4.10.8", items: [
             ("⌘Tab bir uygulama klavyeyi kilitlediğinde (güvenli giriş) de açılıyor: Missing ⌘Tab'ı sistem kısayolu olarak tutuyor. Kilit sürerken panelde Tab, ⇧Tab, oklar, Esc ve Return çalışır",
              "⌘Tab now opens even when an app locks the keyboard (secure input): Missing keeps ⌘Tab as a system hotkey. While the lock lasts, Tab, ⇧Tab, arrows, Esc and Return work in the panel"),
