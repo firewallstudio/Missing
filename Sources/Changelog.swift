@@ -16,6 +16,10 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.10.10", items: [
+            ("Dosyalar'da bir şey sürüklerken ⌘Tab yine Missing'in paneliyle açılıyor (4.10.9'daki macOS'a geçiş geri alındı). Yalnız bir uygulama klavyeyi kilitlediyse sürükleme süresince macOS'unki çıkar",
+             "While dragging in Files, ⌘Tab opens Missing's panel again (the switch to macOS's from 4.10.9 is undone). Only while an app has locked the keyboard does macOS's switcher appear during a drag"),
+        ]),
         ChangelogEntry(version: "4.10.9", items: [
             ("Dosyalar'da bir şey sürüklerken ⌘Tab açılıyor: sürükleme sürerken macOS'un değiştiricisi çıkar, dosyayı başka bir uygulamaya bırakabilirsin; bırakınca ⌘Tab yeniden Missing'in",
              "⌘Tab opens while you drag something in Files: macOS's switcher appears during the drag so you can drop the file into another app; after the drop ⌘Tab is Missing's again"),

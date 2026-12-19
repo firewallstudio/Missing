@@ -2,6 +2,10 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.10.10
+
+- While dragging in Files, ⌘Tab opens Missing's panel again (the switch to macOS's from 4.10.9 is undone). Only while an app has locked the keyboard does macOS's switcher appear during a drag
+
 ## 4.10.9
 
 - ⌘Tab opens while you drag something in Files: macOS's switcher appears during the drag so you can drop the file into another app; after the drop ⌘Tab is Missing's again
