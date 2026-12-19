@@ -121,6 +121,7 @@ import UserNotifications
         FinderReplacement.apply()
         FilesManager.shared.openSettings = { [weak self] in self?.settings.show(page: .files) }
         model.onNativeTabChanged = { [weak self] in
+            if self?.secureActive == true { self?.refreshSecureFallback(); return }
             guard !Switcher.nativeCmdTabOn else { return }   // Güvenli Giriş ⌘Tab'ı macOS'a geri verdiyse dokunma
             self?.switcher.applyNative()
         }
@@ -299,6 +300,7 @@ import UserNotifications
         guard sharedTapOn else { return }
         sharedTapOn = false
         secureActive = false
+        SecureHotkeys.shared.stop()
         Switcher.nativeCmdTabOn = false
         switcher.stop()
         restoreNativeHotkeys()
@@ -366,6 +368,14 @@ import UserNotifications
         restoreNativeHotkeys()
         FileIndex.shared.stop()
         Monitors.releaseParked(environment: .system, defaults: .standard)   // kapalı sayılan ekranlar geri açılır
+    }
+
+    /// Kilit sürerken ⌘Tab ayarı değişti: sistem kısayolu yedeğini yeniden kur
+    private func refreshSecureFallback() {
+        guard secureActive else { return }
+        let cmdKept = SecureHotkeys.shared.start(Profile.allCases.filter(\.enabled)).contains(.cmd)
+        setNativeHotkeys([1, 2], enabled: !cmdKept)
+        Switcher.nativeCmdTabOn = !cmdKept && Profile.cmd.enabled
     }
 
     /// macOS'un ⌘⇧3/4/5/6 ve ⌘< kısayollarını ayarlara göre kapat/aç (sadece kısayol dinleyicisi çalışıyorsa)
@@ -449,17 +459,27 @@ import UserNotifications
         let on = SecureInput.isOn
         guard on != secureActive else { return }
         secureActive = on
+        let who = SecureInput.ownerName()
+        Diag.note(on ? "güvenli giriş açıldı: klavyeyi \(who ?? "bilinmeyen bir uygulama") kilitledi" : "güvenli giriş kapandı")
         if on {
-            // Tuşlar bize ulaşamıyor: macOS'un kendi ⌘Tab'ı ve ekran görüntüsü kısayolları geçici olarak geri
-            setNativeHotkeys(allManagedNativeHotkeys, enabled: true)
-            Switcher.nativeCmdTabOn = true
+            // Tuşlar yakalayıcıya ulaşamıyor. ⌘Tab (⌥Tab) sistem kısayolu olarak bizde kalır (kilitten etkilenmez);
+            // kurulamazsa macOS'un ⌘Tab'ı geri gelir. Ekran görüntüsü kısayolları geçici olarak macOS'a döner.
+            let kept = SecureHotkeys.shared.start(Profile.allCases.filter(\.enabled))
+            let cmdKept = kept.contains(.cmd)
+            setNativeHotkeys(allManagedNativeHotkeys.filter { !(cmdKept && ($0 == 1 || $0 == 2)) }, enabled: true)
+            Switcher.nativeCmdTabOn = !cmdKept && Profile.cmd.enabled
             extraKeys.forgetNativeState()
             guard Date().timeIntervalSince(lastSecureNotice) > 600 else { return }   // en fazla 10 dakikada bir haber ver
             lastSecureNotice = Date()
-            let who = SecureInput.ownerName()
-            hud.show(name: who.map { L("%@ klavyeyi kilitledi · ⌘Tab şimdilik macOS'unki", $0) }
-                          ?? L("Güvenli giriş açık · ⌘Tab şimdilik macOS'unki"), symbol: "lock.fill")
+            if cmdKept {
+                hud.show(name: who.map { L("%@ klavyeyi kilitledi · ⌘Tab'da yalnız Tab ve oklar çalışır", $0) }
+                              ?? L("Güvenli giriş açık · ⌘Tab'da yalnız Tab ve oklar çalışır"), symbol: "lock.fill")
+            } else {
+                hud.show(name: who.map { L("%@ klavyeyi kilitledi · ⌘Tab şimdilik macOS'unki", $0) }
+                              ?? L("Güvenli giriş açık · ⌘Tab şimdilik macOS'unki"), symbol: "lock.fill")
+            }
         } else {
+            SecureHotkeys.shared.stop()
             Switcher.nativeCmdTabOn = false
             switcher.applyNative()
             applyExtraNative()

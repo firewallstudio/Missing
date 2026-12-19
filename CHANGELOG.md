@@ -2,6 +2,11 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.10.8
+
+- ⌘Tab now opens even when an app locks the keyboard (secure input): Missing keeps ⌘Tab as a system hotkey. While the lock lasts, Tab, ⇧Tab, arrows, Esc and Return work in the panel
+- Logs: secure input turning on and off, and which app holds it, are recorded
+
 ## 4.10.7
 
 - Files context menu has zebra rows: every other row has a very light background

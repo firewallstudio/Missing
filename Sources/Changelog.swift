@@ -16,6 +16,12 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.10.8", items: [
+            ("⌘Tab bir uygulama klavyeyi kilitlediğinde (güvenli giriş) de açılıyor: Missing ⌘Tab'ı sistem kısayolu olarak tutuyor. Kilit sürerken panelde Tab, ⇧Tab, oklar, Esc ve Return çalışır",
+             "⌘Tab now opens even when an app locks the keyboard (secure input): Missing keeps ⌘Tab as a system hotkey. While the lock lasts, Tab, ⇧Tab, arrows, Esc and Return work in the panel"),
+            ("Kayıtlar: güvenli girişin açılıp kapanması ve kilidi hangi uygulamanın tuttuğu yazılıyor",
+             "Logs: secure input turning on and off, and which app holds it, are recorded"),
+        ]),
         ChangelogEntry(version: "4.10.7", items: [
             ("Dosyalar sağ tık menüsü zebra görünümde: her ikinci satır çok hafif açık zeminli",
              "Files context menu has zebra rows: every other row has a very light background"),

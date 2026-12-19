@@ -247,6 +247,8 @@ private let englishStrings: [String: String] = [
     "Son denetim: %@": "Last checked: %@",
     "GitHub'da aç": "Open on GitHub",
     "Kayıtları göster": "Show Logs",
+    "%@ klavyeyi kilitledi · ⌘Tab'da yalnız Tab ve oklar çalışır": "%@ locked the keyboard · only Tab and arrows work in ⌘Tab",
+    "Güvenli giriş açık · ⌘Tab'da yalnız Tab ve oklar çalışır": "Secure input is on · only Tab and arrows work in ⌘Tab",
     "Tablo düzenleyicide açılamayacak kadar büyük.": "The table is too large to open in the editor.",
     "Dosya okunamadı.": "The file couldn’t be read.",
     "Bu dosya bir Excel tablosu değil.": "This file isn’t an Excel workbook.",
