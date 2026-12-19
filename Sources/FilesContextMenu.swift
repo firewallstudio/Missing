@@ -346,6 +346,15 @@ private struct FilesMenuLook {
         case .glass: return p.glassFill(0.14)
         }
     }
+    /// Zebra: her ikinci satırın çok hafif açık zemini (vurgudan belirgin biçimde soluk)
+    var stripe: Color {
+        switch t {
+        case .missing: return .white.opacity(0.05)
+        case .finder: return p.dark ? .white.opacity(0.045) : .black.opacity(0.035)
+        case .windows: return p.fg.opacity(p.dark ? 0.035 : 0.03)
+        case .glass: return p.fg.opacity(p.dark ? 0.05 : 0.04)
+        }
+    }
     var hoverStroke: Color? { t == .glass ? p.glassStroke(0.22) : nil }
     var hoverText: Color { t == .finder ? .white : text }
     var hoverSecondary: Color { t == .finder ? .white.opacity(0.8) : secondary }
@@ -421,20 +430,21 @@ private struct FilesMenuList: View {
         let look = FilesMenuLook(p: controller.palette)
         let quick = look.usesQuickBar ? FilesMenuShortcuts.quickBarItems(in: items) : []
         let rows = visible(excluding: quick)
+        let striped = stripes(rows)
         let shape = RoundedRectangle(cornerRadius: look.radius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             if !quick.isEmpty {
                 FilesMenuQuickBar(items: quick, level: level, controller: controller, look: look)
                 if !rows.isEmpty { separator(look) }
             }
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, item in
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, item in
                 if item.isSeparatorItem {
                     separator(look)
                 } else if let v = item.view {
                     HostedMenuView(view: v)
                         .frame(width: max(v.fittingSize.width, 200), height: max(v.fittingSize.height, 24), alignment: .leading)
                 } else {
-                    FilesMenuRow(item: item, level: level, controller: controller, look: look)
+                    FilesMenuRow(item: item, level: level, controller: controller, look: look, stripe: striped.contains(i))
                 }
             }
         }
@@ -451,6 +461,17 @@ private struct FilesMenuList: View {
     private func separator(_ look: FilesMenuLook) -> some View {
         Rectangle().fill(look.separator).frame(height: 1)
             .padding(.horizontal, look.separatorInset).padding(.vertical, look.separatorSpacing)
+    }
+
+    /// Zebra: ayıraçları saymadan her ikinci satır (menü boyunca kesintisiz)
+    private func stripes(_ rows: [NSMenuItem]) -> Set<Int> {
+        var out = Set<Int>()
+        var n = 0
+        for (i, item) in rows.enumerated() where !item.isSeparatorItem && item.view == nil {
+            if n % 2 == 1 { out.insert(i) }
+            n += 1
+        }
+        return out
     }
 
     /// Gizli satırları (ve üst düğme çubuğuna taşınanları) ve art arda / baştaki / sondaki ayıraçları at
@@ -470,6 +491,7 @@ private struct FilesMenuRow: View {
     let level: Int
     @ObservedObject var controller: FilesContextMenu
     let look: FilesMenuLook
+    var stripe = false
     @State private var hover = false
     @State private var frame: NSRect = .zero
 
@@ -527,7 +549,7 @@ private struct FilesMenuRow: View {
 
     private func highlight(_ lit: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: look.rowRadius, style: .continuous)
-        return shape.fill(lit ? look.hoverFill : .clear)
+        return shape.fill(lit ? look.hoverFill : (stripe ? look.stripe : .clear))
             .overlay(shape.strokeBorder(lit ? (look.hoverStroke ?? .clear) : .clear, lineWidth: 1))
     }
 

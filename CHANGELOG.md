@@ -2,6 +2,10 @@
 
 Also shown in the app: **Settings › Versions**.
 
+## 4.10.7
+
+- Files context menu has zebra rows: every other row has a very light background
+
 ## 4.10.6
 
 - The mini window is easy to move: drag it by its top edge, anywhere on an image, or anywhere on a video except the playback controls

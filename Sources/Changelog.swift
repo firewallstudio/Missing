@@ -16,6 +16,10 @@ struct ChangelogEntry {
 
 enum Changelog {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "4.10.7", items: [
+            ("Dosyalar sağ tık menüsü zebra görünümde: her ikinci satır çok hafif açık zeminli",
+             "Files context menu has zebra rows: every other row has a very light background"),
+        ]),
         ChangelogEntry(version: "4.10.6", items: [
             ("Mini pencere kolay taşınıyor: üst kısmından, resimde her yerinden, videoda alttaki oynatma denetimleri dışında her yerinden tutup sürükleyebilirsin",
              "The mini window is easy to move: drag it by its top edge, anywhere on an image, or anywhere on a video except the playback controls"),
